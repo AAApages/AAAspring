@@ -506,6 +506,7 @@ public class ModelInit {
                 + quoteIdentifier(connection, "conversation_id") + " BIGINT,"
                 + quoteIdentifier(connection, "person_id") + " BIGINT,"
                 + quoteIdentifier(connection, "last_read_message_id") + " BIGINT,"
+                + quoteIdentifier(connection, "last_read_at") + " TIMESTAMP NULL,"
                 + "UNIQUE (" + quoteIdentifier(connection, "conversation_id") + ","
                         + quoteIdentifier(connection, "person_id") + ")"
                 + ");";
