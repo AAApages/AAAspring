@@ -33,7 +33,7 @@ class AssignmentRubricPolicyTest {
         });
         server.start();
         try {
-            var service = new AssignmentRubricService(mapper, "test-key",
+            var service = new AssignmentRubricService(mapper, null, "test-key",
                     "http://127.0.0.1:" + server.getAddress().getPort() + "/gemini");
             assertEquals(rubric(points), service.generateRubric("Loops", "Print a sequence", "Print 1 to 3.", points));
             String prompt = sentPrompt.get();

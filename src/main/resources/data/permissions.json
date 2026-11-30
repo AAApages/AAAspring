@@ -54,6 +54,13 @@
     }
   ],
   "signed_in" : [
+    "GET /api/night-grading/status",
+    "GET /api/night-grading/settings",
+    "POST /api/night-grading/run-now",
+    "PUT /api/night-grading/settings",
+    "DELETE /api/night-grading/settings",
+    "POST /api/night-grading/settings/test-connection",
+    "POST /api/night-grading/settings/test-prompt",
     "GET /admin/approval-requests",
     "GET /admin/bathroomView",
     "GET /admin/tinkle-view",
