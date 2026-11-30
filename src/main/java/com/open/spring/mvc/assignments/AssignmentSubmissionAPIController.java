@@ -343,6 +343,10 @@ public class AssignmentSubmissionAPIController {
                     .body(Map.of("error", "You can only edit your own submissions"));
         }
         loadAssignment(submission);
+        // Checked before any file is stored, as on a first submit.
+        if (waitsForLessonFeedback(currentUser, submission.getAssignment())) {
+            return GradingResponse.from(GradingResult.of(GradingOutcome.LESSON_FEEDBACK_REQUIRED, null));
+        }
 
         String normalizedContentType = contentType == null ? "" : contentType.trim().toLowerCase(Locale.ROOT);
         Map<String, Object> updatedContent;
@@ -496,6 +500,9 @@ public class AssignmentSubmissionAPIController {
                     .body(Map.of("error", "That version is not in this submission's history"));
         }
         loadAssignment(current);
+        if (waitsForLessonFeedback(currentUser, current.getAssignment())) {
+            return GradingResponse.from(GradingResult.of(GradingOutcome.LESSON_FEEDBACK_REQUIRED, null));
+        }
         // The same rules as a submit or edit: the assignment's type (or its link rules) may have
         // changed since that version was submitted.
         if (!hasSubmissionType(content, current.getAssignment())) {
@@ -850,6 +857,18 @@ public class AssignmentSubmissionAPIController {
             .collect(Collectors.toList());
 
         return new ResponseEntity<>(submissionDtos, HttpStatus.OK);
+    }
+
+    /**
+     * Whether an edit or restore by this person must wait for their lesson feedback, the same
+     * rule as a first submit. Teachers and admins edit on a student's behalf and never rate the
+     * lesson, so the rule is only for the students who own the submission.
+     */
+    private boolean waitsForLessonFeedback(Person currentUser, Assignment assignment) {
+        if (currentUser.hasRole("ROLE_ADMIN") || currentUser.hasRole("ROLE_TEACHER")) {
+            return false;
+        }
+        return historyService.isLessonFeedbackMissing(currentUser, assignment);
     }
 
     private boolean canEditSubmission(Person currentUser, AssignmentSubmission submission) {
