@@ -1,5 +1,7 @@
 package com.open.spring.mvc.directmessages;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -7,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.domain.PageRequest;
@@ -43,6 +46,10 @@ public class DirectMessageService {
     public static final int MAX_SEARCH_RESULTS = 50;
     /** How many database matches one search reads before checking their plain text. */
     private static final int SEARCH_CANDIDATE_LIMIT = 200;
+    /** Typing signals: at most one per person per conversation in this window. */
+    public static final long TYPING_THROTTLE_MILLIS = 2000;
+    private static final long TYPING_ENTRY_MAX_AGE_MILLIS = 60_000;
+    private static final int TYPING_PRUNE_THRESHOLD = 1000;
 
     private final DirectMessageConversationJpaRepository conversationRepository;
     private final DirectMessageJpaRepository messageRepository;
@@ -50,6 +57,19 @@ public class DirectMessageService {
     private final SimpMessagingTemplate messagingTemplate;
     private final PushNotificationService pushNotificationService;
     private final MessageReactionService reactionService;
+
+    // Not final, so @RequiredArgsConstructor leaves it out; tests swap it to control time.
+    private Clock clock = Clock.systemUTC();
+    /** "conversationId:personId" -> millis of the last typing signal let through. In memory only. */
+    private final ConcurrentHashMap<String, Long> lastTypingSignal = new ConcurrentHashMap<>();
+
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
+
+    /** What one other participant has read; the nulls mean they haven't read anything yet. */
+    public record ReadMarker(String uid, String name, Long lastReadMessageId, String readAt) {
+    }
 
     public record UnreadSender(String uid, String name) {
     }
@@ -388,9 +408,71 @@ public class DirectMessageService {
         DirectMessageReadState state = readStateRepository.findByConversationAndPerson(conversation, person)
                 .orElseGet(() -> new DirectMessageReadState(conversation, person));
         if (state.getLastReadMessageId() == null || state.getLastReadMessageId() < messageId) {
+            Instant readAt = clock.instant();
             state.setLastReadMessageId(messageId);
+            state.setLastReadAt(readAt);
             readStateRepository.save(state);
+            // Only a marker that moved is news; re-reading the same message tells nobody anything.
+            broadcastStatus(conversation, DirectMessageStatusEvent.read(
+                    conversation.getId(), person.getUid(), person.getName(), messageId, readAt.toString()));
         }
+    }
+
+    /**
+     * Tells the others in the conversation that {@code person} is typing. Nothing is stored;
+     * a person's signals are let through at most once per {@link #TYPING_THROTTLE_MILLIS}
+     * per conversation. Returns whether this one was broadcast.
+     */
+    public boolean typing(DirectMessageConversation conversation, Person person) {
+        long now = clock.millis();
+        boolean[] allowed = {false};
+        lastTypingSignal.compute(conversation.getId() + ":" + person.getId(), (key, last) -> {
+            if (last == null || now - last >= TYPING_THROTTLE_MILLIS) {
+                allowed[0] = true;
+                return now;
+            }
+            return last;
+        });
+        if (!allowed[0]) {
+            return false;
+        }
+        pruneTypingSignals(now);
+        broadcastStatus(conversation, DirectMessageStatusEvent.typing(
+                conversation.getId(), person.getUid(), person.getName()));
+        return true;
+    }
+
+    /** Keeps the throttle map from growing forever: drops stale entries once it is large. */
+    private void pruneTypingSignals(long now) {
+        if (lastTypingSignal.size() > TYPING_PRUNE_THRESHOLD) {
+            lastTypingSignal.values().removeIf(last -> now - last > TYPING_ENTRY_MAX_AGE_MILLIS);
+        }
+    }
+
+    /** What everyone except {@code viewer} has read in the conversation. */
+    @Transactional(readOnly = true)
+    public List<ReadMarker> readMarkers(DirectMessageConversation conversation, Person viewer) {
+        Map<Long, DirectMessageReadState> statesByPerson = new LinkedHashMap<>();
+        for (DirectMessageReadState state : readStateRepository.findByConversation(conversation)) {
+            statesByPerson.put(state.getPerson().getId(), state);
+        }
+        List<ReadMarker> markers = new ArrayList<>();
+        for (Person participant : conversation.getParticipants()) {
+            if (participant.getId().equals(viewer.getId())) {
+                continue;
+            }
+            DirectMessageReadState state = statesByPerson.get(participant.getId());
+            markers.add(new ReadMarker(
+                    participant.getUid(),
+                    participant.getName(),
+                    state == null ? null : state.getLastReadMessageId(),
+                    state == null || state.getLastReadAt() == null ? null : state.getLastReadAt().toString()));
+        }
+        return markers;
+    }
+
+    private void broadcastStatus(DirectMessageConversation conversation, DirectMessageStatusEvent event) {
+        messagingTemplate.convertAndSend(DM_TOPIC_PREFIX + conversation.getId() + "/status", event);
     }
 
     private boolean containsPerson(List<Person> people, Person target) {
