@@ -424,6 +424,64 @@ public class DirectMessageApiController {
         return new ResponseEntity<>(HttpStatus.NO_CONTENT);
     }
 
+    /**
+     * "I'm typing": 204 for any participant who may send here, including when the signal was
+     * dropped by the throttle, so the page never has to care. Nothing is stored.
+     */
+    @PostMapping("/conversations/{id}/typing")
+    @Transactional(readOnly = true)
+    public ResponseEntity<Object> typing(
+            @AuthenticationPrincipal UserDetails userDetails,
+            @PathVariable("id") Long id) {
+        Person person = currentPerson(userDetails);
+        if (person == null) {
+            return new ResponseEntity<>(Map.of("error", "User not authenticated"), HttpStatus.UNAUTHORIZED);
+        }
+
+        Optional<DirectMessageConversation> conversationOpt = conversationRepository.findById(id);
+        if (conversationOpt.isEmpty()) {
+            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
+        }
+
+        DirectMessageConversation conversation = conversationOpt.get();
+        if (!directMessageService.isParticipant(conversation, person)) {
+            return new ResponseEntity<>(HttpStatus.FORBIDDEN);
+        }
+
+        // Typing follows the send rule, like posting, editing and reacting
+        Optional<MentorRules.Refusal> refusal = MentorRules.shareDirectMessages(conversation.getParticipants());
+        if (refusal.isPresent()) {
+            return refusal.get().toResponse();
+        }
+
+        directMessageService.typing(conversation, person);
+        return new ResponseEntity<>(HttpStatus.NO_CONTENT);
+    }
+
+    /** What the other participants have read, for "Seen" under the caller's newest message. */
+    @GetMapping("/conversations/{id}/read-state")
+    @Transactional(readOnly = true)
+    public ResponseEntity<Object> getReadState(
+            @AuthenticationPrincipal UserDetails userDetails,
+            @PathVariable("id") Long id) {
+        Person person = currentPerson(userDetails);
+        if (person == null) {
+            return new ResponseEntity<>(Map.of("error", "User not authenticated"), HttpStatus.UNAUTHORIZED);
+        }
+
+        Optional<DirectMessageConversation> conversationOpt = conversationRepository.findById(id);
+        if (conversationOpt.isEmpty()) {
+            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
+        }
+
+        DirectMessageConversation conversation = conversationOpt.get();
+        if (!directMessageService.isParticipant(conversation, person)) {
+            return new ResponseEntity<>(HttpStatus.FORBIDDEN);
+        }
+
+        return new ResponseEntity<>(directMessageService.readMarkers(conversation, person), HttpStatus.OK);
+    }
+
     private Person currentPerson(UserDetails userDetails) {
         if (userDetails == null) {
             return null;
