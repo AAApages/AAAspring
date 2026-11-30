@@ -183,14 +183,6 @@ public class ModelInit {
                     st.execute(createDirectMessageReadState);
                     System.out.println("Ensured 'direct_message_read_state' table exists");
 
-                    // A database made before "Seen" times has the table without this column
-                    try {
-                        st.execute("ALTER TABLE direct_message_read_state ADD COLUMN last_read_at TIMESTAMP NULL;");
-                        System.out.println("Added 'last_read_at' column to 'direct_message_read_state' table");
-                    } catch (SQLException ignore) {
-                        // column may already exist; ignore
-                    }
-
                     String createScrapedResult = buildScrapedResultTableSql(conn);
                     st.execute(createScrapedResult);
                     System.out.println("Ensured 'scraped_result' table exists");
