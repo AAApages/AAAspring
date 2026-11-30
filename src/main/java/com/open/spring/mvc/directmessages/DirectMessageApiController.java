@@ -425,8 +425,8 @@ public class DirectMessageApiController {
     }
 
     /**
-     * "I'm typing": always 204, including when the signal was dropped by the throttle, so the
-     * page never has to care. Nothing is stored.
+     * "I'm typing": 204 for any participant who may send here, including when the signal was
+     * dropped by the throttle, so the page never has to care. Nothing is stored.
      */
     @PostMapping("/conversations/{id}/typing")
     @Transactional(readOnly = true)
@@ -446,6 +446,12 @@ public class DirectMessageApiController {
         DirectMessageConversation conversation = conversationOpt.get();
         if (!directMessageService.isParticipant(conversation, person)) {
             return new ResponseEntity<>(HttpStatus.FORBIDDEN);
+        }
+
+        // Typing follows the send rule, like posting, editing and reacting
+        Optional<MentorRules.Refusal> refusal = MentorRules.shareDirectMessages(conversation.getParticipants());
+        if (refusal.isPresent()) {
+            return refusal.get().toResponse();
         }
 
         directMessageService.typing(conversation, person);

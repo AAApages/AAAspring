@@ -488,6 +488,8 @@
         "PUT /api/dm/conversations/{id}/messages/{messageId}/reactions/{reaction}",
         "GET /api/dm/conversations/{id}/reactions",
         "POST /api/dm/conversations/{id}/read",
+        "GET /api/dm/conversations/{id}/read-state",
+        "POST /api/dm/conversations/{id}/typing",
         "GET /api/dm/search",
         "GET /api/dm/unread",
         "POST /api/email/send",

@@ -21,6 +21,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.open.spring.mvc.push.PushNotificationService;
@@ -449,6 +451,24 @@ class DirectMessageServiceTest {
             frames.get(0).payload());
         assertEquals(Instant.parse("2026-11-26T19:45:00Z"), readStateFor(conversation, bob).getLastReadAt());
         assertTrue(framesOn("/topic/dm/1").isEmpty());
+    }
+
+    @Test
+    void theReadEventWaitsForTheSaveToCommit() {
+        DirectMessageConversation conversation = service.getOrCreateConversation(alice, List.of(bob));
+        service.postMessage(conversation, alice, "hello");
+        sentFrames.clear();
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.markRead(conversation, bob);
+            assertTrue(sentFrames.isEmpty());
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            assertEquals(1, framesOn("/topic/dm/1/status").size());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     @Test

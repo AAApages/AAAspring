@@ -14,7 +14,7 @@ This guide covers how the parts fit together, every route, where data lives, and
 | Java implementation | `src/main/java/com/open/spring/mvc/groups/` | 23 classes, listed below. |
 | HTTP tests | `api/groups.http` | The REST routes, for the VS Code REST Client. |
 | REST routes | `/api/groups/...`, `/api/groups/chat/...` | Any signed-in account (`/api/**` rule in `SecurityConfig`). |
-| WebSocket | `/ws-chat` on port 8589 | STOMP over SockJS. Send to `/app/groups.chat`, subscribe to `/topic/group/{groupId}`. Direct messages share the socket on `/topic/dm/{conversationId}`, which only that conversation's participants can subscribe to. |
+| WebSocket | `/ws-chat` on port 8589 | STOMP over SockJS. Send to `/app/groups.chat`, subscribe to `/topic/group/{groupId}`. Direct messages share the socket on `/topic/dm/{conversationId}` (messages) and `/topic/dm/{conversationId}/status` (typing and read receipts), which only that conversation's participants can subscribe to. |
 | Teacher pages | `/mvc/groups/...` | Thymeleaf pages in `templates/group/` (singular). |
 
 ## The parts, by role
@@ -158,7 +158,7 @@ A mentor is an account with `ROLE_MENTOR` and no teacher or admin role. Flask ve
 | `PUT /api/groups/class-memberships` | Only an empty list, to leave every class group; any class is refused (`mentor_class_group`) | As before |
 | `POST /api/groups/{id}/members/{personId}` | Refused, themselves included (`mentor_cannot_manage`) | Adding a mentor needs a member who isn't a mentor, or a teacher (`team_manages_mentors`), and a group a mentor may use. Adding anyone else: as before |
 | `DELETE /api/groups/{id}/members/{personId}` | Only themselves, to leave (`mentor_cannot_manage`) | Removing a mentor needs a member who isn't a mentor, or a teacher (`team_manages_mentors`). Leaving: always |
-| `POST /api/dm/conversations`, `/api/dm/conversations/{id}/messages` (send, edit, and adding or taking back a reaction), and the UI Builder's `POST /api/ui-builder/published/{slug}/message-owner` | Refused (`mentor_no_direct_messages`) | Refused when the conversation would include a mentor. Reading old messages and deleting your own still work |
+| `POST /api/dm/conversations`, `/api/dm/conversations/{id}/messages` (send, edit, and adding or taking back a reaction), `POST /api/dm/conversations/{id}/typing`, and the UI Builder's `POST /api/ui-builder/published/{slug}/message-owner` | Refused (`mentor_no_direct_messages`) | Refused when the conversation would include a mentor. Reading old messages and deleting your own still work |
 
 - A group response marks each member `"mentor": true` or `false`, so a page can list a team's mentors.
 - `POST /api/groups/bulk` makes the other groups when one breaks a mentor rule, and lists that one under `errors` with the refusal's message (one bad group doesn't stop a teacher's batch), so its answer stays 200.
@@ -198,10 +198,23 @@ People react to a message in a group chat or a direct message with one of six em
 - A reaction is not a message. It sends no push notification, changes no unread count, and doesn't show up in search.
 - `GroupChatEvent` and `DirectMessageEvent` carry `reactions` only on reaction frames (`@JsonInclude(NON_NULL)`), so every other frame is unchanged. The course chats ignore `reactionsServer`.
 
+## Direct message typing and read receipts
+
+Both go to `/topic/dm/{id}/status`, never to `/topic/dm/{id}`: a page treats every frame on the message topic as a message. A frame is `{type, conversationId, uid, name, lastReadMessageId, readAt}`, with `type` `typing` (the last two null) or `read`.
+
+| Method | Route | Operation | Who |
+|---|---|---|---|
+| POST | `/api/dm/conversations/{id}/typing` | Send a `typing` frame; 204, also when dropped. At most one per person per conversation every 2 s, tracked in memory, nothing stored | Participants, under the send rule, so none in a conversation that includes a mentor |
+| GET | `/api/dm/conversations/{id}/read-state` | `[{uid, name, lastReadMessageId, readAt}]` for every other participant; nulls for someone who has read nothing | Participants |
+
+- A `read` frame goes out after the save commits, and only when a read marker moves forward: marking a conversation read, or sending in it. A mentor may still mark a conversation read, so that sends one too.
+- `direct_message_read_state.last_read_at` holds the time. `ModelInit` adds the column at startup to a database that doesn't have it; rows saved before then keep null.
+- Tests: `./mvnw test -Dtest='DirectMessage*Test'`.
+
 ## Testing
 
 - `api/groups.http`: open it in VS Code with the REST Client extension and run the requests in order. Set `baseUrl`, `adminUid` and `adminPassword` under `rest-client.environmentVariables` in the Git-ignored `.vscode/settings.json`. Never put passwords in the file. It creates a test group, adds you, sends and reads messages, checks unread counts, and deletes the group.
-- **The WebSocket can't be tested from a `.http` file.** To check it, open a course page with a chat against a local server and watch the browser's Network panel (WS filter) for frames on `/topic/group/{id}`. Or connect any STOMP client to `ws://localhost:8589/ws-chat/websocket` (SockJS's raw WebSocket transport), send `CONNECT`, `SUBSCRIBE` to `/topic/group/{id}`, and `SEND` JSON events to `/app/groups.chat`. A `SUBSCRIBE` to `/topic/dm/{id}` only goes through when the handshake carries a participant's `jwt_java_spring` cookie (a `Cookie` header) and an `Origin` header from the REST API's CORS list, such as `http://localhost:4500`. Without them, or for a wildcard subscription, a `/user/...` destination or a `SEND` to any `/topic/...` destination, the frame is dropped and the server logs a "refused" warning. Only the server publishes to topics; clients send through REST or `/app/groups.chat`. Run the socket's own tests with `./mvnw test '-Dtest=DirectMessageTopic*Test,ChatSocketIdentityInterceptorTest,WebSocketBrokerConfigTest'`.
+- **The WebSocket can't be tested from a `.http` file.** To check it, open a course page with a chat against a local server and watch the browser's Network panel (WS filter) for frames on `/topic/group/{id}`. Or connect any STOMP client to `ws://localhost:8589/ws-chat/websocket` (SockJS's raw WebSocket transport), send `CONNECT`, `SUBSCRIBE` to `/topic/group/{id}`, and `SEND` JSON events to `/app/groups.chat`. A `SUBSCRIBE` to `/topic/dm/{id}` or `/topic/dm/{id}/status` only goes through when the handshake carries a participant's `jwt_java_spring` cookie (a `Cookie` header) and an `Origin` header from the REST API's CORS list, such as `http://localhost:4500`. Without them, or for a wildcard subscription, a `/user/...` destination or a `SEND` to any `/topic/...` destination, the frame is dropped and the server logs a "refused" warning. Only the server publishes to topics; clients send through REST or `/app/groups.chat`. Run the socket's own tests with `./mvnw test '-Dtest=DirectMessageTopic*Test,ChatSocketIdentityInterceptorTest,WebSocketBrokerConfigTest'`.
 - Reactions: `./mvnw test '-Dtest=GroupChatReactionTest,DirectMessageReactionTest,MessageReaction*Test,ReactionTest'`. They cover both chats' frames and status codes, that a group reaction never touches S3 and a DM reaction never sends a push, the summaries' order, the table's primary key on SQLite, and a delete whose reactions can't be removed.
 - Run the chat regression tests with `./mvnw test '-Dtest=GroupChat*Test'`. They cover UID-based ownership, REST identity forwarding and unread counts. `GroupChatFilesTest` covers the file index, one-file downloads, the path rules, the bytes-free frame, uploads that land together, a path that is already shared, two uploads of one path at once, and a check that fails; `S3FileHandlerExistsTest` covers the strict check.
 - `GroupChatServiceTest` covers two sends, an edit and a send, and a delete and a send landing at once.

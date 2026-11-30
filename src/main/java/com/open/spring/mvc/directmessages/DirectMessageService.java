@@ -40,6 +40,8 @@ import lombok.extern.slf4j.Slf4j;
 public class DirectMessageService {
 
     public static final String DM_TOPIC_PREFIX = "/topic/dm/";
+    /** Typing and read frames go to the conversation's topic plus this; DirectMessageTopicGuard allows it. */
+    public static final String STATUS_TOPIC_SUFFIX = "/status";
     public static final int MAX_BODY_LENGTH = 2000; // matches @Column(length = 2000) on DirectMessage.body
     public static final int MIN_SEARCH_LENGTH = 2;
     public static final int MAX_SEARCH_LENGTH = 100;
@@ -413,8 +415,10 @@ public class DirectMessageService {
             state.setLastReadAt(readAt);
             readStateRepository.save(state);
             // Only a marker that moved is news; re-reading the same message tells nobody anything.
-            broadcastStatus(conversation, DirectMessageStatusEvent.read(
-                    conversation.getId(), person.getUid(), person.getName(), messageId, readAt.toString()));
+            // It goes out once saved, so nobody sees "Seen" for a read that rolled back.
+            DirectMessageStatusEvent event = DirectMessageStatusEvent.read(
+                    conversation.getId(), person.getUid(), person.getName(), messageId, readAt.toString());
+            afterCommit(() -> broadcastStatus(conversation, event));
         }
     }
 
@@ -472,7 +476,7 @@ public class DirectMessageService {
     }
 
     private void broadcastStatus(DirectMessageConversation conversation, DirectMessageStatusEvent event) {
-        messagingTemplate.convertAndSend(DM_TOPIC_PREFIX + conversation.getId() + "/status", event);
+        messagingTemplate.convertAndSend(DM_TOPIC_PREFIX + conversation.getId() + STATUS_TOPIC_SUFFIX, event);
     }
 
     private boolean containsPerson(List<Person> people, Person target) {

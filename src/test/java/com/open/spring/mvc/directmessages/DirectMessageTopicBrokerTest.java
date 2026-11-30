@@ -126,6 +126,19 @@ class DirectMessageTopicBrokerTest {
     }
 
     @Test
+    void onlyTheParticipantReceivesTypingAndReadFrames() {
+        connect("hop-socket");
+        connect("outsider-socket");
+        subscribe("hop-socket", "hop", "/topic/dm/1/status");
+        subscribe("outsider-socket", null, "/topic/dm/1/status");
+        subscribe("outsider-socket", null, "/topic/dm/*/status");
+
+        serverBroadcast("/topic/dm/1/status", "{\"type\":\"typing\",\"conversationId\":1,\"uid\":\"niko\"}");
+
+        assertEquals(List.of("hop-socket"), socketsThatReceivedSomething());
+    }
+
+    @Test
     void aClientSendToADmTopicReachesNobody() {
         connect("hop-socket");
         connect("outsider-socket");
