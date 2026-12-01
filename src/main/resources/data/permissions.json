@@ -9,6 +9,7 @@
     "ROLE_USER"
   ],
   "public" : [
+    "POST /api/cs-pathway/setup-report/{pairingCode}",
     "GET /api/grades/read-gist/{id}",
     "GET /api/leaderboard",
     "GET /api/leaderboard/game/{gameName}",
@@ -18,6 +19,9 @@
     "GET /api/pausemenu/score/leaderboard",
     "GET /api/person/capstones/mentors",
     "POST /api/person/create",
+    "POST /api/toolchain/pair",
+    "GET /api/toolchain/sessions/{sessionId}/next",
+    "POST /api/toolchain/sessions/{sessionId}/results",
     "GET /api/ui-builder/published",
     "GET /api/ui-builder/published/{slug}",
     "POST /authenticate",
@@ -34,7 +38,6 @@
       "owner" : "misc",
       "requests" : [
         "POST /api/assignment-submissions/upload",
-        "POST /api/cs-pathway/setup-report/{pairingCode}",
         "POST /api/pausemenu/score",
         "GET /api/pausemenu/score/all",
         "POST /api/pausemenu/score/api/gamer/score",
@@ -44,9 +47,6 @@
         "POST /api/pausemenu/score/start",
         "GET /api/pausemenu/score/user/{user}",
         "GET /api/pausemenu/score/{id}",
-        "POST /api/toolchain/pair",
-        "GET /api/toolchain/sessions/{sessionId}/next",
-        "POST /api/toolchain/sessions/{sessionId}/results",
         "GET /mvc/person/create",
         "POST /mvc/person/create",
         "POST /run/java"
