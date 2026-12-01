@@ -16,7 +16,6 @@
       "requests" : [
         "POST /api/assignment-submissions/upload",
         "POST /api/cs-pathway/setup-report/{pairingCode}",
-        "POST /api/face/register/public",
         "GET /api/grades/read-gist/{id}",
         "GET /api/leaderboard",
         "GET /api/leaderboard/game/{gameName}",
@@ -254,6 +253,7 @@
         "DELETE /api/certificates/{id}",
         "POST /api/cs-pathway/setup-report/review/{uid}",
         "GET /api/face/faces",
+        "POST /api/face/register/public",
         "DELETE /api/grades/{id}",
         "PUT /api/grades/{id}",
         "POST /api/grades/{id}/submit",
