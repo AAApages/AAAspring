@@ -37,7 +37,6 @@
     {
       "owner" : "misc",
       "requests" : [
-        "POST /api/assignment-submissions/upload",
         "GET /api/pausemenu/score/all",
         "GET /api/pausemenu/score/user/{user}",
         "GET /api/pausemenu/score/{id}",
@@ -62,6 +61,7 @@
     "GET /api/ai-connections",
     "DELETE /api/ai-connections/{provider}",
     "PUT /api/ai-connections/{provider}",
+    "POST /api/assignment-submissions/upload",
     "DELETE /api/gist-connection",
     "GET /api/gist-connection",
     "PUT /api/gist-connection",
