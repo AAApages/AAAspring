@@ -208,7 +208,7 @@ Both go to `/topic/dm/{id}/status`, never to `/topic/dm/{id}`: a page treats eve
 | GET | `/api/dm/conversations/{id}/read-state` | `[{uid, name, lastReadMessageId, readAt}]` for every other participant; nulls for someone who has read nothing | Participants |
 
 - A `read` frame goes out after the save commits, and only when a read marker moves forward: marking a conversation read, or sending in it. A mentor may still mark a conversation read, so that sends one too.
-- `direct_message_read_state.last_read_at` holds the time. A database made before this column needs it added by hand, before deploying, with `docs/migrations/2026-11-dm-last-read-at.sql`. Nothing adds it automatically (`ModelInit` only includes it when it creates the table), and without it sending, marking read and read-state answer 500. Rows saved before then keep null.
+- `direct_message_read_state.last_read_at` holds the time. `ModelInit` adds the column at startup to a database made before it (`ddl-auto` is `none`, so Hibernate never would; without it sending, marking read and read-state answer 500), and includes it when it creates the table. `docs/migrations/2026-11-dm-last-read-at.sql` is the same statement, for adding it by hand. Rows saved before then keep null.
 - Tests: `./mvnw test -Dtest='DirectMessage*Test'`.
 
 ## Testing
