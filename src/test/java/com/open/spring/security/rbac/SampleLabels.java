@@ -29,7 +29,7 @@ final class SampleLabels {
             new Label("POST /authenticate", "anyone", "permitAll"),
             new Label("POST /api/person/create", "anyone", "permitAll for POST on this path"),
             new Label("GET /api/person/uid/{uid}", "anyone", "permitAll for GET /api/person/uid/**"),
-            new Label("POST /api/pausemenu/score", "anyone", "/api/pausemenu/** is permitAll; only DELETE is Admin"),
+            new Label("POST /api/pausemenu/score", "signed_in", "POST on the six score-saving paths is authenticated; the rest of /api/pausemenu/** is permitAll"),
             new Label("GET /api/pausemenu/score/all", "anyone", "/api/pausemenu/** is permitAll"),
             new Label("GET /api/leaderboard", "anyone", "/api/leaderboard/** is permitAll"),
             new Label("GET /api/grades/read-gist/{id}", "anyone", "GET read-gist is permitAll, though POST create-gist is not"),

@@ -140,7 +140,14 @@ public class SecurityConfig {
                         // ========== API ENDPOINTS (REQUIRE AT LEAST USER) ==========
                         // Previously public endpoints now require authenticated roles
                         .requestMatchers("/api/jokes/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
-                        // Pause Menu APIs should be public, except deleting a score
+                        // Pause Menu: reading is public; saving a score needs a signed-in account; deleting is Admin only
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/pausemenu/score", "/api/pausemenu/score/",
+                                "/api/pausemenu/score/save", "/api/pausemenu/score/save/",
+                                "/api/pausemenu/score/start", "/api/pausemenu/score/start/",
+                                "/api/pausemenu/score/progress", "/api/pausemenu/score/progress/",
+                                "/api/pausemenu/score/complete", "/api/pausemenu/score/complete/",
+                                "/api/pausemenu/score/api/gamer/score", "/api/pausemenu/score/api/gamer/score/").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/pausemenu/**").hasAuthority("ROLE_ADMIN")
                         .requestMatchers("/api/pausemenu/**").permitAll()
                         // Leaderboard should be public - displays scores without authentication
