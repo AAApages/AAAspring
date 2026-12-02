@@ -462,6 +462,34 @@ class AssignmentSubmissionHistoryTest {
         }
 
         @Test
+        void editingOrRestoringWithoutLessonFeedbackIsRefused() {
+            revisedTwice();
+            when(lessonFeedback.isFeedbackMissing(alice, assignment)).thenReturn(true);
+
+            var edit = controller.updateSubmission(7L, "link", "https://placeholder-swap", null, null, false, null,
+                    login("alice"));
+            var restore = controller.restoreSubmissionVersion(7L, version(7L, 1), login("alice"));
+
+            for (var response : List.of(edit, restore)) {
+                assertEquals(409, response.getStatusCode().value());
+                assertEquals(GradingOutcome.LESSON_FEEDBACK_REQUIRED, ((GradingResponse) response.getBody()).outcome());
+            }
+            verify(gradingService, never()).revise(any(), any(), any());
+        }
+
+        @Test
+        void aTeacherEditsAStudentsSubmissionWithoutGivingFeedback() {
+            AssignmentSubmission current = revisedTwice();
+            Person teacher = AssignmentCreatorFixtures.teacher(9L, "teach");
+            when(people.findByUid("teach")).thenReturn(teacher);
+            when(lessonFeedback.isFeedbackMissing(any(), any())).thenReturn(true);
+
+            controller.restoreSubmissionVersion(7L, version(7L, 1), login("teach"));
+
+            verify(gradingService).revise(same(current), eq(Map.of("type", "link", "url", "https://v1")), same(teacher));
+        }
+
+        @Test
         void aGroupMemberCanRestoreTheGroupsSubmissionButNotAnOutsider() {
             Groups team = new Groups();
             ReflectionTestUtils.setField(team, "id", 50L);

@@ -61,6 +61,9 @@ the committed one:
 ./mvnw test -Dtest=PermissionsPolicyTest -Drbac.policy.draft=/a/folder/outside/the/repo/permissions.json
 ```
 
+The draft puts every request that anyone can make in `legacy_open`, because the draft cannot know what a person decided:
+a request that has since been moved to `public` shows up as a difference, and should stay where it is.
+
 ## The probe
 
 `RealChainsProbeTest` asks the real filter chains about every request as eleven kinds of caller: no login, a bad token,
