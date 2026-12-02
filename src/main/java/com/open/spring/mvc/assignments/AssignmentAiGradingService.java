@@ -178,22 +178,28 @@ public class AssignmentAiGradingService {
         String breakdown = "";
         if (!hacks.isEmpty()) {
             // Weighted hacks: the grade is the weighted average of the per-hack scores, not the
-            // AI's overall impression. Each is capped at the top tier, so the average is too.
+            // AI's overall impression. Select a final band only after this aggregation.
             double[] hackScores = extractHackScores(result, hacks, topScore);
             if (hackScores == null) {
                 return GradeResult.failed("The AI did not return a valid score for every hack.");
             }
             double totalWeight = hacks.stream().mapToDouble(AssignmentRubricService.HackWeight::weight).sum();
-            score = 0;
+            // Decimal arithmetic keeps an exact cutoff from slipping into a lower band.
+            java.math.BigDecimal weightedScore = java.math.BigDecimal.ZERO;
+            java.math.BigDecimal decimalWeightTotal = java.math.BigDecimal.ZERO;
             StringBuilder parts = new StringBuilder();
             for (int i = 0; i < hacks.size(); i++) {
                 double weight = hacks.get(i).weight() / totalWeight;
-                score += weight * hackScores[i];
+                weightedScore = weightedScore.add(java.math.BigDecimal.valueOf(hackScores[i])
+                        .multiply(java.math.BigDecimal.valueOf(hacks.get(i).weight())));
+                decimalWeightTotal = decimalWeightTotal.add(java.math.BigDecimal.valueOf(hacks.get(i).weight()));
                 parts.append(parts.length() == 0 ? "" : ", ").append(hacks.get(i).hack())
                         .append(" (").append(formatNumber(Math.round(weight * 1000.0) / 10.0)).append("%): ")
                         .append(formatNumber(Math.round(hackScores[i] / rubricScale * maxScore * 100.0) / 100.0))
                         .append("/").append(formatNumber(maxScore));
             }
+            score = weightedScore.divide(decimalWeightTotal,
+                    java.math.MathContext.DECIMAL128).doubleValue();
             breakdown = parts.append(". ").toString();
         }
         if (!Double.isFinite(score) || score < 0 || score > topScore + 1e-9 || quality == 0 || feedback.isBlank()) {
@@ -202,7 +208,7 @@ public class AssignmentAiGradingService {
                 quality != 0, !feedback.isBlank(), topScore);
             return GradeResult.failed("The AI returned an invalid grading result.");
         }
-        double grade = Math.round(score / rubricScale * maxScore * 100.0) / 100.0;
+        double grade = AssignmentRubricService.finalAiScore(score, rubricScale, maxScore);
         return GradeResult.graded(grade, quality, breakdown + limitToTwoSentences(feedback), usedDefaultRubric);
     }
 
@@ -226,7 +232,8 @@ public class AssignmentAiGradingService {
                 }
             }
             JsonNode value = match.path("score");
-            if (!value.isNumber() || value.asDouble() < 0 || value.asDouble() > topScore + 1e-9) {
+            if (!value.isNumber() || !Double.isFinite(value.asDouble())
+                    || value.asDouble() < 0 || value.asDouble() > topScore + 1e-9) {
                 return null;
             }
             scores[i] = value.asDouble();
@@ -276,7 +283,7 @@ public class AssignmentAiGradingService {
                 Return ONLY valid JSON with exactly these fields:
                 {"score": 0.8, "quality": 3, "feedback": "One or two sentences."%s}
                 score must be a number from 0 through %s (the rubric's top tier) on the rubric's own scale: use the score of the rubric tier the submission best matches, or a value between two tiers when it falls between them. Never go above the top tier.
-                quality must be an integer from 2 through 4: 4 for Strong or Exceptional, 3 for Adequate, 2 for Limited or Insufficient (a 5 is reserved for a separate batch-review pass and must never be returned here).
+                quality must be an integer from 2 through 4: 4 for Complete, 3 for Mostly Complete, 2 for Limited or No Meaningful Attempt (a 5 is reserved for a separate batch-review pass and must never be returned here).
                 feedback must be one or two concise sentences explaining one strength and one improvement when possible.%s
 
                 %s:

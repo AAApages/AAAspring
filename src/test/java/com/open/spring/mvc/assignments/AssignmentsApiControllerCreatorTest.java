@@ -467,7 +467,7 @@ class AssignmentsApiControllerCreatorTest {
             org.mockito.ArgumentCaptor<Assignment> saved = org.mockito.ArgumentCaptor.forClass(Assignment.class);
             verify(assignmentRepo).save(saved.capture());
             Assignment created = saved.getValue();
-            created.setAiRubric("Score 0.93: exceptional\nScore 0.5: ok\nScore 0: missing");
+            created.setAiRubric(RegradeService.READY_RUBRIC);
             List<AssignmentRubricService.Check> checks = AssignmentRubricService.runChecks(created, List.of());
             assertTrue(checks.stream().allMatch(AssignmentRubricService.Check::ok), checks.toString());
         }
@@ -525,18 +525,18 @@ class AssignmentsApiControllerCreatorTest {
     /** Rubric readiness (AssignmentRubricService) and the AI re-grade job built on it. */
     @Nested
     class RegradeService {
-        private static final String READY_RUBRIC = """
-                Score 0.93 — Exceptional
-                Beyond the requirements.
+        private static final String READY_RUBRIC = AssignmentRubricService.SCORING_POLICY_VERSION + "\n" + """
+                Score 0.9 — Complete
+                Completed work; small imperfections are acceptable.
 
-                Score 0.9 — Strong
-                Complete.
+                Score 0.85 — Mostly Complete
+                A meaningful omission.
 
-                **Score 0.75 — Adequate**
-                Fine.
+                **Score 0.75 — Limited**
+                A small amount of work.
 
-                Score 0.5 — Limited
-                Thin.
+                Score 0.55 — No Meaningful Attempt
+                Unchanged starter code.
                 """;
 
         @BeforeEach
@@ -569,21 +569,21 @@ class AssignmentsApiControllerCreatorTest {
         }
 
         @Test
-        void acceptsTiersUpToNinetyThreePercentIncludingMarkdownHeadings() {
+        void acceptsTiersUpToNinetyPercentIncludingMarkdownHeadings() {
             assertTrue(AssignmentRubricService.isAiRubricReady(READY_RUBRIC, 1.0));
             assertTrue(AssignmentRubricService.isAiRubricReady(READY_RUBRIC, null));
         }
 
         @Test
-        void rejectsTiersAboveNinetyThreePercentOfPoints() {
+        void rejectsTiersAboveNinetyPercentOfPoints() {
             assertFalse(AssignmentRubricService.isAiRubricReady("Score 1.0 — Strong\nx\nScore 0.8 — Adequate\n", 1.0));
             String fourPoint = "Score 4 — Strong\nx\nScore 3 — Adequate\nx\nScore 2 — Limited\n";
             assertFalse(AssignmentRubricService.isAiRubricReady(fourPoint, 1.0));
-            // An old 1-4 rubric is only trusted when its top tier matches 93% of the points.
+            // An old 1-4 rubric is only trusted when its top tier matches 90% of the points.
             assertFalse(AssignmentRubricService.isAiRubricReady(fourPoint, 5.0));
             assertFalse(AssignmentRubricService.isAiRubricReady(fourPoint, 100.0));
-            assertTrue(AssignmentRubricService.isAiRubricReady("Score 4.65 — Exceptional\nx\nScore 4.5 — Strong\n", 5.0));
-            assertEquals(0.93, AssignmentRubricService.aiTopScore(AssignmentRubricService.maxScore(null)));
+            assertFalse(AssignmentRubricService.isAiRubricReady("Score 4.65 — Exceptional\nx\nScore 4.5 — Strong\n", 5.0));
+            assertEquals(0.9, AssignmentRubricService.aiTopScore(AssignmentRubricService.maxScore(null)));
         }
 
         @Test
@@ -604,7 +604,7 @@ class AssignmentsApiControllerCreatorTest {
             when(rubricService.generateRubric(any(), any(), any(), eq(1.0))).thenReturn(READY_RUBRIC);
             when(submissionRepo.findById(10L)).thenReturn(Optional.of(submission(10L, true)));
             when(aiGradingService.grade(any()))
-                    .thenReturn(AssignmentAiGradingService.GradeResult.graded(0.93, 4, "Exceptional extension.", false));
+                    .thenReturn(AssignmentAiGradingService.GradeResult.graded(0.9, 4, "Completed work.", false));
 
             service().runOnce();
 

@@ -141,27 +141,30 @@ A grader can also act on the new revision without a petition: give a new grade, 
 
 ## AI scoring policy
 
-AI scores are capped at 93% of assignment points. The default rubric and generated
-assignment rubrics use five anchors: Exceptional (93%), Strong (90%), Adequate
-(80%), Limited (70%), and Insufficient (55%), rounded to two decimal places on the
-assignment's points scale. Scores can fall between anchors or below the lowest
-anchor; unattempted required work can receive zero.
+Successful AI grades use exactly four final bands, scaled to assignment points and
+rounded to two decimal places: **90%** for completed work (small imperfections are
+acceptable), **85%** for mostly complete work with a meaningful error or omission,
+**75%** for a small amount of meaningful work, and **55%** for no meaningful attempt,
+unchanged starter code, or entirely incorrect work. Optional enhancements, polish,
+and extra length are not required for 90%. Do not invent requirements or penalize
+one underlying error repeatedly. Manual grades retain their existing full range.
 
-Strong work correctly meets every core requirement and all or nearly all remaining
-criteria. Minor omissions are acceptable only when they do not undermine a core
-requirement. Concise answers and equivalent correct approaches qualify without
-optional depth, polish, or extensions. Above 90% requires all stated requirements
-plus demonstrated, relevant additional value; extra length alone does not qualify.
-Both Strong and Exceptional have quality 4. Quality 5 remains reserved for the
-separate batch review. Weighted hacks retain server-side aggregation, with each
-hack capped at 93%; omitted practice runners do not lower the score.
+The shared grader validates proportional internal scores from zero through 90%.
+For weighted assignments it aggregates every required hack using the existing
+weights, without rounding individual hacks to bands. It then selects the nearest
+final band: normalized totals >=0.875 become 0.90, >=0.80 become 0.85, >=0.65 become
+0.75, and lower totals become 0.55. Ties round upward. Unweighted assignments use
+the same final mapping. Hack breakdowns report internal scores; the saved final
+grade is always one of the four bands. Invalid provider output, missing hack scores,
+and inaccessible content remain failures or ungradable, never fabricated 55% grades.
+Quality 5 remains reserved for the separate batch review.
 
-`AssignmentRubricService.gradingPolicy` supplies the same instructions to rubric
-generation and grading. Rubrics with the old 90% ceiling are no longer ready and
-are refreshed by the existing generation flow. If a submission is graded before
-a usable assignment rubric is available, the updated default rubric applies.
-Deployment does not enqueue historical grades or change instructor overrides;
-the policy takes effect on subsequent grading requests and existing queued work.
+`AssignmentRubricService.gradingPolicy` supplies the instructions to rubric
+generation and grading. Generated rubrics carry `AI scoring policy: four-bands-v1`;
+older rubrics, including ones already capped at 90%, refresh through the existing
+generation flow. Until then, grading uses the updated default rubric. Deployment
+does not enqueue historical grades or change instructor overrides. No schema,
+environment, or API changes are required for this scoring update.
 
 ## Night grading
 

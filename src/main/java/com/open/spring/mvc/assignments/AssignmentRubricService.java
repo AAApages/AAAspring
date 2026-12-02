@@ -29,6 +29,8 @@ import com.open.spring.mvc.aiconnections.AiHouseModelClient;
 @Service
 public class AssignmentRubricService {
 
+    static final String SCORING_POLICY_VERSION = "AI scoring policy: four-bands-v1";
+
     private static final Logger logger = LoggerFactory.getLogger(AssignmentRubricService.class);
     private static final String DEFAULT_GEMINI_API_URL =
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
@@ -121,6 +123,7 @@ public class AssignmentRubricService {
                 rubric = response.path("candidates").path(0).path("content").path("parts").path(0)
                         .path("text").asText("").trim();
             }
+            rubric = SCORING_POLICY_VERSION + "\n\n" + rubric;
             if (!isAiRubricReady(rubric, maxScore)) {
                 logger.warn("Discarding generated rubric for '{}': its tiers are missing or not scaled to {}",
                         assignmentName, formatScore(aiTopScore(maxScore)));
@@ -140,11 +143,21 @@ public class AssignmentRubricService {
     }
 
     /**
-     * The highest score the AI may give: 93% of the points, reserved for exceptional work.
+     * The highest score the AI may give: 90% of the points, for completed work.
      * Full marks remain available to the teacher.
      */
     public static double aiTopScore(double maxScore) {
-        return scaledScore(maxScore, 0.93);
+        return scaledScore(maxScore, 0.9);
+    }
+
+    /** Selects a final band after weighting, using unrounded cutoffs and upward ties. */
+    static double finalAiScore(double score, double rubricScale, double points) {
+        var value = java.math.BigDecimal.valueOf(score);
+        var scale = java.math.BigDecimal.valueOf(rubricScale);
+        double fraction = value.compareTo(scale.multiply(java.math.BigDecimal.valueOf(0.875))) >= 0 ? 0.9
+                : value.compareTo(scale.multiply(java.math.BigDecimal.valueOf(0.8))) >= 0 ? 0.85
+                : value.compareTo(scale.multiply(java.math.BigDecimal.valueOf(0.65))) >= 0 ? 0.75 : 0.55;
+        return scaledScore(points, fraction);
     }
 
     private static double scaledScore(double maxScore, double fraction) {
@@ -155,39 +168,35 @@ public class AssignmentRubricService {
     static String gradingPolicy(double maxScore) {
         return """
                 GRADING POLICY
-                Strong work earns %s (90%% of the maximum): every core requirement must be met correctly, with all or nearly all remaining rubric criteria covered. Minor omissions or imperfections are allowed only when they do not undermine a core requirement. Missing or incorrect core requirements must score below the Strong tier.
-                Award the Strong score without requiring extra depth, verbosity, polish, or advanced techniques. Accept concise answers and equivalent correct approaches that demonstrate the required understanding.
-                Scores above the Strong tier, up to %s (93%% of the maximum), require all stated requirements to be met plus demonstrated, relevant value beyond them, such as meaningful extensions, deeper analysis, or useful edge-case handling. Extra length alone does not qualify.
-                Grade only stated requirements; do not invent implied requirements. Award proportional partial credit for demonstrated understanding, and do not deduct repeatedly for the same underlying error. Style and documentation affect the score only when explicitly required. Unattempted required work may score zero; the lowest rubric tier is not a minimum grade.
-                """.formatted(formatScore(scaledScore(maxScore, 0.9)), formatScore(aiTopScore(maxScore)));
+                Completed work earns %s (90%% of the maximum), including small mistakes or imperfections when the required understanding is demonstrated. Do not require extra depth, verbosity, polish, advanced techniques, or optional extensions. Accept concise answers and equivalent correct approaches.
+                Mostly complete work with a meaningful error or omission earns %s (85%%). A small amount of meaningful work with substantial requirements missing earns %s (75%%). No meaningful attempt, unchanged starter code, or entirely incorrect work earns %s (55%%).
+                These are the only four final AI scores. For internal assessment, award proportional credit from zero through the 90%% ceiling, including zero for an unattempted hack. The server combines weighted hack scores first, then selects the nearest final band; ties round upward. Do not round individual hacks to the four bands first. Normalized cutoffs are 0.875 for 0.90, 0.80 for 0.85, and 0.65 for 0.75; lower totals become 0.55.
+                Grade only stated requirements; do not invent implied requirements, and do not deduct repeatedly for the same underlying error. Style and documentation affect the score only when explicitly required. Small imperfections alone must not prevent completed work from earning 90%%. Feedback must describe the actual work and meaningful gaps without claiming extra work is required for the top band.
+                """.formatted(formatScore(scaledScore(maxScore, 0.9)), formatScore(scaledScore(maxScore, 0.85)),
+                        formatScore(scaledScore(maxScore, 0.75)), formatScore(scaledScore(maxScore, 0.55)));
     }
 
     /**
      * Whether {@code rubric} is an assignment-specific AI rubric that grading can trust: not the
-     * built-in default, with at least two "Score N" tiers, all at or below {@link #aiTopScore},
-     * and the highest one at it. Older rubrics written on a fixed 4-point scale fail this unless
-     * the assignment happens to be on that scale, so they get regenerated instead of producing
-     * grades on the wrong scale (e.g. 10/100 for a "Score 2" submission).
+     * built-in default, marked with the current policy version and all four scaled tiers.
+     * Older policies and rubrics on the wrong points scale are regenerated.
      */
     public static boolean isAiRubricReady(String rubric, Double points) {
-        if (rubric == null || rubric.isBlank() || rubric.strip().equals(Assignment.DEFAULT_AI_RUBRIC.strip())) {
+        if (rubric == null || rubric.isBlank() || !rubric.contains(SCORING_POLICY_VERSION)
+                || rubric.strip().equals(Assignment.DEFAULT_AI_RUBRIC.strip())) {
             return false;
         }
-        double max = aiTopScore(maxScore(points));
+        double scale = maxScore(points);
+        var expected = new java.util.ArrayList<>(List.of(scaledScore(scale, 0.9), scaledScore(scale, 0.85),
+                scaledScore(scale, 0.75), scaledScore(scale, 0.55)));
         Matcher matcher = TIER_SCORE.matcher(rubric);
-        int tiers = 0;
-        double highest = 0;
         while (matcher.find()) {
             double tier = Double.parseDouble(matcher.group(1));
-            if (tier < 0 || tier > max) {
+            if (!expected.remove(Double.valueOf(tier))) {
                 return false;
             }
-            highest = Math.max(highest, tier);
-            tiers++;
         }
-        // Compare to the rounded cap itself: a percentage tolerance accepts old 90% rubrics
-        // on small assignments. Only floating-point representation needs a tolerance here.
-        return tiers >= 2 && Math.abs(max - highest) <= 1e-9;
+        return expected.isEmpty();
     }
 
     /** Submission types the submit endpoints understand (Assignment#assignmentType). */
@@ -317,7 +326,7 @@ public class AssignmentRubricService {
         String hackWeighting = "";
         if (!hacks.isEmpty()) {
             StringBuilder weights = new StringBuilder(
-                    "\nThis assignment's hacks are weighted; the grade is the weighted average of a score for each hack:\n");
+                    "\nThis assignment's hacks are weighted; the server computes a weighted average, then selects one of the four final bands:\n");
             double total = hacks.stream().mapToDouble(HackWeight::weight).sum();
             for (HackWeight hack : hacks) {
                 weights.append(" ").append(hack.hack()).append(": ")
@@ -337,44 +346,21 @@ public class AssignmentRubricService {
                 ASSIGNMENT PAGE CONTENT:
                 %s
 
-                Write an assignment-specific rubric with exactly five tiers at the numeric scores below. The tiers are 93%%, 90%%, 80%%, 70%%, and 55%% of the assignment maximum, rounded to two decimal places. Use the assignment's units, not a fixed 4-point or 5-point scale. Full marks remain available to the teacher. Replace each description and indicator with specifics grounded in this assignment's stated requirements.
+                Write an assignment-specific rubric with exactly four tiers at the numeric scores below: 90%%, 85%%, 75%%, and 55%% of the assignment maximum, rounded to two decimal places. Use the assignment's units. Full marks remain available to the teacher. Replace each description with specifics grounded in stated requirements.
 
                 %s
 
-                Score %s — Exceptional
-                <Describe correct completion of all stated requirements plus demonstrated, relevant value beyond them. Give examples of meaningful extensions, deeper analysis, or useful edge-case handling for this assignment; these are optional for the Strong tier.>
+                Score %s — Complete
+                <Describe completed work demonstrating the required understanding. Small mistakes are acceptable; no optional extensions, extra polish, or verbosity are required.>
 
-                Indicators:
-                 <all stated requirements met correctly>
-                 <evidence of relevant additional value beyond those requirements>
-
-                Score %s — Strong
-                <Describe correct completion of every core requirement and all or nearly all remaining criteria. Allow minor omissions or imperfections that do not undermine a core requirement. Concise, correct work qualifies without optional extensions.>
-
-                Indicators:
-                 <each core requirement for this assignment>
-                 <remaining criteria, allowing only minor gaps>
-
-                Score %s — Adequate
-                <Describe substantial correct work with a meaningful gap in a core requirement or several omissions across other criteria. Do not require optional depth or enhancements.>
-
-                Indicators:
-                 <substantial correct work that earns partial credit>
-                 <meaningful gaps preventing the Strong tier>
+                Score %s — Mostly Complete
+                <Describe mostly complete work with a meaningful error or omission. Distinguish it from small imperfections that qualify for the top tier.>
 
                 Score %s — Limited
-                <Describe partial work with important requirements missing or incorrect.>
+                <Describe a small amount of meaningful work, with substantial requirements missing or incorrect.>
 
-                Indicators:
-                 <demonstrated understanding that earns partial credit>
-                 <important missing or incorrect requirements>
-
-                Score %s — Insufficient
-                <Describe work that fails to meaningfully address the core requirements. Missing required work can score zero, below this anchor.>
-
-                Indicators:
-                 <core requirements largely unaddressed>
-                 <little relevant evidence or understanding>
+                Score %s — No Meaningful Attempt
+                <Describe unchanged starter code, entirely incorrect work, or no meaningful attempt. This is the lowest final band, not a reason to invent grades for inaccessible content.>
 
                 Return ONLY the rubric text in the structure above — no preamble, no JSON, no markdown code fences.
                 """.formatted(
@@ -385,9 +371,8 @@ public class AssignmentRubricService {
                 limitPageContent(pageContent),
                 gradingPolicy(maxScore),
                 formatScore(aiTopScore(maxScore)),
-                formatScore(scaledScore(maxScore, 0.9)),
-                formatScore(scaledScore(maxScore, 0.8)),
-                formatScore(scaledScore(maxScore, 0.7)),
+                formatScore(scaledScore(maxScore, 0.85)),
+                formatScore(scaledScore(maxScore, 0.75)),
                 formatScore(scaledScore(maxScore, 0.55)));
     }
 
