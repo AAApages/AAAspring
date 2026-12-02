@@ -30,7 +30,8 @@
     "POST /mvc/person/reset/check",
     "POST /mvc/person/reset/oauth/complete",
     "POST /mvc/person/reset/oauth/verify",
-    "POST /mvc/person/reset/start"
+    "POST /mvc/person/reset/start",
+    "POST /run/java"
   ],
   "public_restricted" : [ ],
   "legacy_open" : [
@@ -48,8 +49,7 @@
         "GET /api/pausemenu/score/user/{user}",
         "GET /api/pausemenu/score/{id}",
         "GET /mvc/person/create",
-        "POST /mvc/person/create",
-        "POST /run/java"
+        "POST /mvc/person/create"
       ]
     }
   ],
