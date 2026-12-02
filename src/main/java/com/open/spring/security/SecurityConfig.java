@@ -3,6 +3,7 @@ package com.open.spring.security;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -19,6 +20,9 @@ import org.springframework.security.web.util.matcher.RegexRequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+
+import com.open.spring.mvc.calls.CallsProperties;
+import com.open.spring.mvc.calls.LiveKitWebhookAuthenticationFilter;
 
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -68,6 +72,10 @@ public class SecurityConfig {
     @Autowired
     private RateLimitFilter rateLimitFilter;
 
+    // A provider, so this config also starts where there are no calls beans (test slices, the RBAC probe).
+    @Autowired
+    private ObjectProvider<CallsProperties> callsProperties;
+
     @Bean
     @Order(1)
     public SecurityFilterChain apiSecurityFilterChain(HttpSecurity http) throws Exception {
@@ -100,6 +108,10 @@ public class SecurityConfig {
                         // Admin-only writes are listed FIRST: rules are first-match-wins, and a
                         // method-less permitAll on /api/person/create would otherwise also permit
                         // DELETE and PUT on that path, shadowing the ROLE_ADMIN rules below.
+                        // Capstone mentoring comes first so a mentor's own PUT and DELETE are not caught by
+                        // the Admin-only rules below. Only these paths change; the public read is names only.
+                        .requestMatchers(HttpMethod.GET, "/api/person/capstones/mentors").permitAll()
+                        .requestMatchers("/api/person/capstones", "/api/person/capstones/**").hasAuthority("ROLE_MENTOR")
                         .requestMatchers(HttpMethod.DELETE, "/api/person/**").hasAuthority("ROLE_ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/person/**").hasAuthority("ROLE_ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/person/create").permitAll()
@@ -118,7 +130,6 @@ public class SecurityConfig {
                         // Face biometric data:
                         //   GET /faces  - teacher/admin only (scanner feed)
                         //   POST /register - any authenticated user (self-service face enrollment)
-                        .requestMatchers(HttpMethod.POST, "/api/face/register/public", "/api/face/register/public/").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/face/faces").hasAnyAuthority("ROLE_TEACHER", "ROLE_ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/face/register").hasAnyAuthority("ROLE_USER", "ROLE_STUDENT", "ROLE_TEACHER", "ROLE_ADMIN")
                         .requestMatchers("/api/face/**").hasAnyAuthority("ROLE_TEACHER", "ROLE_ADMIN")
@@ -244,6 +255,13 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/ui-builder/published", "/api/ui-builder/published/*").permitAll()
                         // ================================================
 
+                        // ========== VIDEO CALL WEBHOOK ==========
+                        // LiveKit's server reports who joined and left a call. It has no account, so
+                        // LiveKitWebhookAuthenticationFilter gives a request that carries LiveKit's signature
+                        // this role, which no account holds. CallWebhookController checks the signature again.
+                        .requestMatchers(HttpMethod.POST, "/api/calls/webhook").hasAuthority("ROLE_CALLS_WEBHOOK")
+                        // ========================================
+
                         // ========== DEFAULT: ALL OTHER API ENDPOINTS ==========
                         // Secure by default - any endpoint not explicitly listed above requires authentication
                         .requestMatchers("/api/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
@@ -263,6 +281,9 @@ public class SecurityConfig {
 
                 // Session related configuration
                 .addFilterBefore(jwtRequestFilter, UsernamePasswordAuthenticationFilter.class)
+                // LiveKit's webhook signs in by its signature, before the JWT filter, which signs in only
+                // a request nothing has signed in yet
+                .addFilterBefore(new LiveKitWebhookAuthenticationFilter(callsProperties), JwtRequestFilter.class)
                 // Rate limit after the JWT filter so logged-in users are limited per user, not per IP
                 .addFilterAfter(rateLimitFilter, JwtRequestFilter.class);
 
@@ -277,11 +298,12 @@ public class SecurityConfig {
         policy.put("/api/person/create", "permitAll");
         policy.put("/api/person/create/", "permitAll");
         policy.put("POST /api/person/create", "permitAll");
+        policy.put("GET /api/person/capstones/mentors", "permitAll");
+        policy.put("/api/person/capstones/**", "ROLE_MENTOR");
         policy.put("DELETE /api/person/**", "ROLE_ADMIN");
         policy.put("PUT /api/person/**", "ROLE_ADMIN");
         policy.put("GET /api/person/uid/**", "permitAll");
         // Face biometric endpoints
-        policy.put("POST /api/face/register/public", "permitAll");
         policy.put("GET /api/face/faces", "ROLE_TEACHER|ROLE_ADMIN");
         policy.put("POST /api/face/register", "ROLE_USER|ROLE_STUDENT|ROLE_TEACHER|ROLE_ADMIN");
         policy.put("/api/face/**", "ROLE_TEACHER|ROLE_ADMIN");
@@ -305,6 +327,7 @@ public class SecurityConfig {
         policy.put("/api/imports/**", "ROLE_ADMIN");
         policy.put("GET /api/ui-builder/published", "permitAll");
         policy.put("GET /api/ui-builder/published/*", "permitAll");
+        policy.put("POST /api/calls/webhook", "ROLE_CALLS_WEBHOOK");
         policy.put("/api/**", "ROLE_USER|ROLE_ADMIN|ROLE_TEACHER|ROLE_STUDENT");
         return Map.copyOf(policy);
     }
