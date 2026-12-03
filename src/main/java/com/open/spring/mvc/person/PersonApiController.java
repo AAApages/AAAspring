@@ -530,9 +530,19 @@ public class PersonApiController {
      * @throws JsonProcessingException
      */
     @GetMapping("/people")
-    public ResponseEntity<?> getPeople() throws JsonProcessingException {
+    public ResponseEntity<?> getPeople(Authentication authentication) throws JsonProcessingException {
         // Fetch the data from the repository into a variable
         List<Person> people = repository.findAllByOrderByNameAsc();
+
+        boolean isPrivileged = authentication.getAuthorities().stream()
+            .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN")
+                        || a.getAuthority().equals("ROLE_TEACHER"));
+
+        people.forEach(person -> {
+            if (!authentication.getName().equals(person.getUid()) && !isPrivileged) {
+                person.setGradesJson(null);
+            }
+        });
 
         // Return the variable in the ResponseEntity
         return new ResponseEntity<>(people, HttpStatus.OK);
