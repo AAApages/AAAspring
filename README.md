@@ -219,6 +219,12 @@ AWS_REGION=us-east-2
 PUSH_VAPID_PUBLIC_KEY=
 PUSH_VAPID_PRIVATE_KEY=
 PUSH_VAPID_SUBJECT=mailto:admin@opencodingsociety.com
+
+# Video Galène, an open source video call server under the MIT license
+GALENE_URL=http://127.0.0.1:8443
+# How do we get a GALENE Key?
+GALENE_KEY=<key> 
+# calls.enabled=true
 ```
 
 ### Personal AI keys and grading
