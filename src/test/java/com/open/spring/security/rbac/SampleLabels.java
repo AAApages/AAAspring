@@ -33,7 +33,7 @@ final class SampleLabels {
             new Label("GET /api/pausemenu/score/all", "anyone", "/api/pausemenu/** is permitAll"),
             new Label("GET /api/leaderboard", "anyone", "/api/leaderboard/** is permitAll"),
             new Label("GET /api/grades/read-gist/{id}", "anyone", "GET read-gist is permitAll, though POST create-gist is not"),
-            new Label("POST /api/assignment-submissions/upload", "anyone", "permitAll"),
+            new Label("POST /api/assignment-submissions/upload", "signed_in", "authenticated"),
             new Label("POST /api/cs-pathway/setup-report/{pairingCode}", "anyone", "setup-report/* is permitAll: one segment"),
             new Label("POST /api/toolchain/pair", "anyone", "permitAll"),
             new Label("GET /api/toolchain/sessions/{sessionId}/next", "anyone", "permitAll for sessions/*/next"),
