@@ -650,7 +650,7 @@ public class AssignmentSubmissionAPIController {
         }
         if (aiRegradeService.nightWindowOpen()) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error",
-                    "Night grading is on: only the house model grades until the night window ends."));
+                    "Night grading is active. Use the night grading queue until the window ends."));
         }
         return aiRegradeService.runQueueNow()
                 ? ResponseEntity.accepted().body(Map.of("status", "started"))

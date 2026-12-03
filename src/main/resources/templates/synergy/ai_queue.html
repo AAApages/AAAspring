@@ -47,8 +47,8 @@
     </div>
 
     <div id="panelNight" hidden th:if="${isStaff}">
-        <div class="g-sub">At night, ungraded work is graded slowly by our own (house) AI models, which are free.
-            No paid model is used during the night window; anything still waiting is graded by the normal queue in the morning.</div>
+        <div class="g-sub">At night, grading tries the school GPU model first. If it is unconfigured or unavailable, it uses
+            personal Gemini → personal Groq → system Gemini → system Groq. API fallback may use account quota or incur charges.</div>
         <div class="g-stats mt-2" id="nightStats"></div>
         <div class="g-panel">
             <b>Last run</b>
@@ -415,8 +415,6 @@
         const text = {
             started: 'Night run started.',
             busy: 'A grading run is already going.',
-            no_house_model: 'No house model is configured, so nothing was graded.',
-            house_unavailable: 'The house model server is unreachable right now; nothing was graded.',
         };
         try {
             const r = await api('/api/night-grading/run-now', { method: 'POST' });

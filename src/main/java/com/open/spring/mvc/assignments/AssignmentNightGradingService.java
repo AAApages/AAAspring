@@ -19,15 +19,9 @@ import com.open.spring.mvc.aiconnections.AiHouseSettingsRepository;
 import jakarta.annotation.PreDestroy;
 
 /**
- * Night grading: while the night window is open, grades ungraded submissions one at a time with
- * the self-hosted model only, then generates missing rubrics. No paid model is called. Without a
- * house model (or with the server down) it grades nothing, reports what is waiting, and leaves the
- * work queued for the daytime cloud job.
- *
- * Work order: queued submissions (needs_ai_regrade), then never AI-graded submissions, then open
- * assignments without a ready rubric. Each item is tried at most once per night. Grades go through
- * {@link SubmissionAiGrader} and {@link SubmissionGradingService}, so manual grades, revisions and
- * closed assignments are respected. Shares the queue lock with {@link AssignmentAiRegradeService}.
+ * Serial overnight queue: prefers the house model, then uses the existing personal/system API
+ * cascade for operational failures. Each item is tried once per night; exhausted work stays saved.
+ * Missing assignment rubrics use the shared grader's current default until generation succeeds.
  */
 @Service
 public class AssignmentNightGradingService {
@@ -39,7 +33,7 @@ public class AssignmentNightGradingService {
     record WorkItem(Kind kind, long id, long assignmentId) {
     }
 
-    /** How much work is waiting for the house model. */
+    /** How much work is waiting for overnight grading. */
     public record Waiting(int queued, int ungraded, int rubrics) {
         public int total() {
             return queued + ungraded + rubrics;
@@ -57,7 +51,7 @@ public class AssignmentNightGradingService {
             List<String> models, Waiting waiting, RunSummary lastRun, Instant lastCheckAt) {
     }
 
-    /** Result of a manual start: started, busy, no_house_model or house_unavailable. */
+    /** Result of a manual start: started or busy. */
     public record StartResult(String status, Waiting waiting) {
     }
 
@@ -93,7 +87,7 @@ public class AssignmentNightGradingService {
         this.executor = executor;
     }
 
-    /** Every few minutes: start a run when the window is open, the house model is up and work is waiting. */
+    /** Every few minutes: start a run when the window is open and work is waiting. */
     @Scheduled(initialDelayString = "${assignments.night-grading.initial-delay-ms:90000}",
             fixedDelayString = "${assignments.night-grading.tick-ms:300000}")
     public void tick() {
@@ -107,10 +101,6 @@ public class AssignmentNightGradingService {
                 return;
             }
             lastCheckAt = Instant.now();
-            if (!house.isAvailable()) {
-                logger.info("Night grading: no house model available; waiting={} (left queued)", waiting().total());
-                return;
-            }
             if (nextItem() != null && queue.tryAcquireRun()) {
                 executor.execute(() -> runLoop(false));
             }
@@ -119,14 +109,8 @@ public class AssignmentNightGradingService {
         }
     }
 
-    /** Starts a house-only run now, ignoring the window, until the work runs out. */
+    /** Starts a house-first run with API fallback now, ignoring the window, until the work runs out. */
     public StartResult startNow() {
-        if (!house.isConfigured()) {
-            return new StartResult("no_house_model", waiting());
-        }
-        if (!house.isAvailable()) {
-            return new StartResult("house_unavailable", waiting());
-        }
         if (!queue.tryAcquireRun()) {
             return new StartResult("busy", null);
         }
@@ -153,10 +137,6 @@ public class AssignmentNightGradingService {
                 }
                 if (!manual && !settings.isNightWindowOpen()) {
                     endReason = "window closed";
-                    break;
-                }
-                if (!house.isAvailable()) {
-                    endReason = "house model unavailable";
                     break;
                 }
                 WorkItem item = nextItem();
@@ -194,9 +174,6 @@ public class AssignmentNightGradingService {
                 return Result.SKIPPED;
             }
             boolean ready = queue.ensureAiRubric(assignment, true);
-            if (!ready && !house.isAvailable()) {
-                attempted.remove("R:" + item.id()); // The server went down; not this rubric's fault.
-            }
             return ready ? Result.RUBRIC : Result.FAILED;
         }
         String key = "S:" + item.id();
@@ -204,16 +181,8 @@ public class AssignmentNightGradingService {
         if (assignment == null || assignment.isClosed()) {
             return Result.SKIPPED;
         }
-        // Grade against the assignment's own rubric; if it can't be made tonight, skip its submissions
-        // rather than spend a slow grade on the default rubric.
-        if (!queue.ensureAiRubric(assignment, true)) {
-            if (house.isAvailable()) {
-                attempted.add("A:" + assignment.getId());
-            } else {
-                attempted.remove(key);
-            }
-            return Result.FAILED;
-        }
+        // Prefer an assignment rubric; the shared grader uses its current default if none is ready.
+        queue.ensureAiRubric(assignment, true);
         GradingOutcome outcome = queue.gradeOnce(item.id(), assignment, item.kind() == Kind.QUEUED, true);
         if (outcome == GradingOutcome.AI_GRADE_APPLIED || outcome == GradingOutcome.MANUAL_OVERRIDE_KEPT) {
             return Result.GRADED;
@@ -222,9 +191,6 @@ public class AssignmentNightGradingService {
             return Result.NOT_GRADEABLE;
         }
         if (outcome == GradingOutcome.AI_FAILED || outcome == null) {
-            if (!house.isAvailable()) {
-                attempted.remove(key); // The server went down mid-grade; retry when it is back.
-            }
             if (item.kind() == Kind.UNGRADED) {
                 // Show it in the queue so the daytime job grades it if the house model can't.
                 gradingService.currentState(item.id())
@@ -292,7 +258,7 @@ public class AssignmentNightGradingService {
                 .toList();
     }
 
-    /** Counts of the work waiting for the house model (whether or not it was tried tonight). */
+    /** Counts of the work waiting for overnight grading (whether or not it was tried tonight). */
     public Waiting waiting() {
         try {
             return new Waiting(queuedRows().size(), ungradedRows().size(), missingRubricIds().size());

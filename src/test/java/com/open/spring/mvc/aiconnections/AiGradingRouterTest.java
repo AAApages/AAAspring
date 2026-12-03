@@ -145,11 +145,26 @@ class AiGradingRouterTest {
                 + "},\"finish_reason\":\"stop\"}]}";
         }
 
-        @Test void overnightNeverCallsTheCloudEvenWhenTheHouseModelFails() {
+        @Test void overnightFallsBackThroughAllFourKeysWithAuthorAndHackBudget() {
             var houseClient = mock(AiHouseModelClient.class);
             when(houseClient.generate("prompt")).thenThrow(new AiProviderFailure(true, "down"));
+            when(client.generate(any(), any(), eq("prompt"), eq(7)))
+                .thenThrow(new AiProviderFailure(true, "quota"));
+            doReturn("result").when(client).generate(AiProvider.groq, "system-groq", "prompt", 7);
             var overnight = new AiGradingRouter(connections, client, houseClient, "system-gemini", "system-groq");
-            assertThrows(AiProviderFailure.class, () -> overnight.generateOvernight("prompt"));
+            assertEquals("result", overnight.generateOvernight("prompt", author, 7));
+            var order = inOrder(houseClient, client);
+            order.verify(houseClient).generate("prompt");
+            order.verify(client).generate(AiProvider.gemini, "personal-gemini", "prompt", 7);
+            order.verify(client).generate(AiProvider.groq, "personal-groq", "prompt", 7);
+            order.verify(client).generate(AiProvider.gemini, "system-gemini", "prompt", 7);
+            order.verify(client).generate(AiProvider.groq, "system-groq", "prompt", 7);
+        }
+        @Test void overnightRefusalDoesNotCallCloud() {
+            var houseClient = mock(AiHouseModelClient.class);
+            when(houseClient.generate("prompt")).thenThrow(new AiProviderFailure(false, "refused"));
+            var overnight = new AiGradingRouter(connections, client, houseClient, "system-gemini", "system-groq");
+            assertThrows(AiProviderFailure.class, () -> overnight.generateOvernight("prompt", author, 2));
             verifyNoInteractions(client, connections);
         }
         @Test void overnightReturnsTheHouseAnswerAndDaytimeNeverAsksTheHouse() {
@@ -161,8 +176,9 @@ class AiGradingRouterTest {
             assertEquals("cloud", both.generate("prompt", author));
             verify(houseClient, times(1)).generate(any());
         }
-        @Test void routerWithoutHouseClientReportsUnavailable() {
-            assertTrue(assertThrows(AiProviderFailure.class, () -> router.generateOvernight("prompt")).isOperational());
+        @Test void routerWithoutHouseClientUsesSystemGemini() {
+            when(client.generate(AiProvider.gemini, "system-gemini", "prompt", 0)).thenReturn("cloud");
+            assertEquals("cloud", router.generateOvernight("prompt"));
         }
         @Test void notConfiguredByDefaultSoNothingIsCalled() throws Exception {
             assertFalse(house.isConfigured());
@@ -177,6 +193,12 @@ class AiGradingRouterTest {
             assertEquals(java.util.List.of("qwen3:32b", "gemma4:27b"), current.models());
             assertTrue(current.apiKeySet());
             assertEquals("env-key", fromEnv.apiKey());
+        }
+        @Test void safetyRefusalDoesNotTryTheBackupHouseModel() throws Exception {
+            configure();
+            when(response.body()).thenReturn("{\"choices\":[{\"finish_reason\":\"content_filter\"}]}");
+            assertFalse(assertThrows(AiProviderFailure.class, () -> house.generate("prompt")).isOperational());
+            verify(http, times(1)).send(any(), any());
         }
         @Test void sendsOneUserMessageWithJsonModeAndStripsThinking() throws Exception {
             configure();

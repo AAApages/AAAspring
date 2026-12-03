@@ -71,7 +71,7 @@ public class NightGradingApiRestController {
             HttpStatus status = switch (result.status()) {
                 case "started" -> HttpStatus.ACCEPTED;
                 case "busy" -> HttpStatus.CONFLICT;
-                default -> HttpStatus.OK; // No house model: nothing graded, the counts are reported.
+                default -> HttpStatus.OK; // Other informational outcomes.
             };
             return ResponseEntity.status(status).body(result);
         });

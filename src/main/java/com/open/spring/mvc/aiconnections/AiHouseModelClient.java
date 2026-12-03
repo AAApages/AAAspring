@@ -115,6 +115,7 @@ public class AiHouseModelClient {
                 logger.warn("House model server unreachable; skipping it until {}", downUntil);
                 throw e;
             } catch (AiProviderFailure e) {
+                if (!e.isOperational()) throw e;
                 logger.warn("House model failed model={} httpStatus={} elapsedMs={}", model, e.getHttpStatus(),
                         (System.nanoTime() - started) / 1_000_000);
                 last = e;

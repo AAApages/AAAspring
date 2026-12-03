@@ -70,7 +70,7 @@ public class SubmissionAiGrader {
 
     /**
      * Grades right after a submit or revision; a failure queues the revision for a retry. During
-     * the night grading window it only queues the revision, so no paid model is called at night.
+     * the night grading window it queues the revision for the house-first run with API fallback.
      */
     public GradingResult autoGrade(AssignmentSubmission submission) {
         if (nightSettings != null && nightSettings.isNightWindowOpen()) {

@@ -168,18 +168,18 @@ environment, or API changes are required for this scoring update.
 
 ## Night grading
 
-The self-hosted models (Qwen, Gemma 4 on the school GPUs) are free but too slow for the submit request, so they grade at night. `AssignmentNightGradingService` runs during a window (default 22:00 to 06:00 America/Los_Angeles) and never calls a paid model:
+The self-hosted models (Qwen, Gemma 4 on the school GPUs) are free but too slow for the submit request, so they grade at night. `AssignmentNightGradingService` runs during a window (default 22:00 to 06:00 America/Los_Angeles) and prefers the house model, with API fallback:
 
 | Path | During the window |
 | --- | --- |
-| Night run | House model only, one item at a time: queued submissions (`needs_ai_regrade`), then never AI-graded ones, then open assignments without a ready rubric. Each item is tried at most once a night. |
+| Night run | House model first, then the existing personal/system API cascade, one item at a time: queued submissions (`needs_ai_regrade`), then never AI-graded ones, then open assignments without a ready rubric. Each item is tried at most once a night. |
 | 5-minute cloud queue, "Run queue now", rubric requests after auto-create | Wait until the window closes. |
 | Student submits (`autoGrade`) | The revision is queued for the night run instead of graded. |
 | Teacher-clicked Grade now, AI re-grade, review AI evaluation | Unchanged (cloud). |
 
-Without a house model, or while its server is down, the night run grades nothing and reports what is waiting; the cloud queue grades it after the window closes. Grades go through `SubmissionAiGrader` and `SubmissionGradingService` like any AI grade, so manual grades, revisions and closed assignments are respected.
+Without a house model, or while its server is down, the night run uses personal Gemini → personal Groq → system Gemini → system Groq. Operational failures advance the cascade; refusals and invalid grading output do not. API fallback may consume quota or incur charges. Each item is attempted once per night, and exhaustion leaves the submission saved for later review. If an assignment rubric cannot be generated, the shared grader uses the current default rubric. Grades go through `SubmissionAiGrader` and `SubmissionGradingService` like any AI grade, so manual grades, revisions and closed assignments are respected.
 
-- `aiconnections/AiHouseModelClient` speaks the OpenAI-compatible API (`{url}/chat/completions`, `{url}/models`) that Ollama, vLLM and llama.cpp serve. It tries the primary model, then the backup; strips Qwen `<think>` blocks; and after a failed connection skips the server for 10 minutes. `AiGradingRouter.generateOvernight` is the only grading entry to it and never falls back to Gemini or Groq.
+- `aiconnections/AiHouseModelClient` speaks the OpenAI-compatible API (`{url}/chat/completions`, `{url}/models`) that Ollama, vLLM and llama.cpp serve. It tries the primary model, then the backup; strips Qwen `<think>` blocks; and after a failed connection skips the server for 10 minutes. `AiGradingRouter.generateOvernight` is the only grading entry to it and preserves the submission author and required-hack count when falling back to Gemini/Groq.
 - `aiconnections/AiHouseSettingsRepository` holds the settings in `ai_house_settings` (name/value rows). A value saved on the page wins; otherwise these `.env` keys apply: `AI_HOUSE_PRESET`, `AI_HOUSE_URL`, `AI_HOUSE_MODELS` (`primary,backup`), `AI_HOUSE_API_KEY`, `AI_HOUSE_TIMEOUT_SECONDS` (900), `NIGHT_GRADING_ENABLED`, `NIGHT_GRADING_START`, `NIGHT_GRADING_END`, `NIGHT_GRADING_ZONE`. A saved API key is encrypted with `AI_KEY_ENCRYPTION_KEY` and never returned.
 - The **Night grading** tab on `/mvc/synergy/ai-queue` shows the status and has a "Run night pass now" button. Admins edit the settings there: the model server dropdown comes from `AiHouseSettingsRepository.Preset` (its URL is a default the admin can edit, since in Docker `localhost` is the container), and the model dropdowns fill from the server's model list when the tab opens, the server or URL changes, or **Test connection** is clicked. When the GPU box is ready, add a preset line with its URL and models and it appears in the dropdown. Teachers see the settings read-only.
 
@@ -206,7 +206,7 @@ Every route requires a signed-in account.
 | POST | `/api/grade-reviews/{reviewId}/similarity` | teacher | | `ReviewResponse` |
 | POST | `/api/grade-reviews/{reviewId}/decision` | teacher | `DecisionRequest` | `ReviewResponse` |
 | GET | `/api/night-grading/status` | signed in | | `Status` |
-| POST | `/api/night-grading/run-now` | teacher | | `StartResult` (202 started, 409 busy, 200 with counts when no house model) |
+| POST | `/api/night-grading/run-now` | teacher | | `StartResult` (202 started, 409 busy) |
 | GET | `/api/night-grading/settings` | teacher | | settings, presets, `canEdit` |
 | PUT, DELETE | `/api/night-grading/settings` | admin | `Changes` / none (reset to `.env`) | settings |
 | POST | `/api/night-grading/settings/test-connection` | admin | `ConnectionTest` | `ModelList` |

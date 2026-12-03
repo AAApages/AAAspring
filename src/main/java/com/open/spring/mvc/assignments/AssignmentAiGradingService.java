@@ -160,7 +160,7 @@ public class AssignmentAiGradingService {
 
         String text;
         try {
-            text = overnight ? aiRouter.generateOvernight(prompt)
+            text = overnight ? aiRouter.generateOvernight(prompt, submission.getSubmitter(), hacks.size())
                     : aiRouter.generate(prompt, submission.getSubmitter(), hacks.size());
         } catch (AiProviderFailure e) {
             logger.warn("AI grading stopped submission={} reason=provider_failure httpStatus={} operational={}",

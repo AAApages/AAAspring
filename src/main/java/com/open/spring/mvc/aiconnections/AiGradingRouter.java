@@ -28,23 +28,31 @@ public class AiGradingRouter {
         this.connections = connections; this.client = client; this.house = house;
         this.systemGeminiKey = systemGeminiKey; this.systemGroqKey = systemGroqKey;
     }
-    /** Without a house model client: the overnight path always reports the house model unavailable. */
+    /** Without a house model client, overnight grading uses the ordinary credential cascade. */
     public AiGradingRouter(AiConnectionService connections, AiProviderClient client,
             String systemGeminiKey, String systemGroqKey) {
         this(connections, client, null, systemGeminiKey, systemGroqKey);
     }
-    /**
-     * Night grading: asks only the self-hosted model. It never falls back to Gemini or Groq, so a
-     * night run costs nothing; when the house model is unavailable the caller leaves the work queued.
-     */
+    /** Overnight grading prefers the house model, then uses the ordinary credential cascade. */
     public String generateOvernight(String prompt) {
-        if (house == null) throw new AiProviderFailure(true, "No house model is configured.");
-        long started = System.nanoTime();
-        logger.info("AI provider request started submission={} source=house", MDC.get("aiSubmissionId"));
-        AiHouseModelClient.Reply reply = house.generate(prompt);
-        logger.info("AI provider response received submission={} source=house model={} elapsedMs={}; grade validation follows",
-            MDC.get("aiSubmissionId"), reply.model(), (System.nanoTime() - started) / 1_000_000);
-        return reply.text();
+        return generateOvernight(prompt, null, 0);
+    }
+    public String generateOvernight(String prompt, Submitter submitter, int hackCount) {
+        if (house != null) {
+            long started = System.nanoTime();
+            try {
+                logger.info("AI provider request started submission={} source=house", MDC.get("aiSubmissionId"));
+                AiHouseModelClient.Reply reply = house.generate(prompt);
+                logger.info("AI provider response received submission={} source=house model={} elapsedMs={}; grade validation follows",
+                    MDC.get("aiSubmissionId"), reply.model(), (System.nanoTime() - started) / 1_000_000);
+                return reply.text();
+            } catch (AiProviderFailure e) {
+                logger.warn("AI house attempt failed submission={} httpStatus={} fallback={}",
+                    MDC.get("aiSubmissionId"), e.getHttpStatus(), e.isOperational());
+                if (!e.isOperational()) throw e;
+            }
+        }
+        return generate(prompt, submitter, hackCount);
     }
     public String generate(String prompt, Submitter submitter) {
         return generate(prompt, submitter, 0);

@@ -109,7 +109,7 @@ public class AssignmentAiRegradeService {
         this.houseModel = houseModel;
     }
 
-    /** During the night window automated grading uses only the house model (night grading run). */
+    /** During the night window automated grading belongs to the house-first night run with API fallback. */
     public boolean nightWindowOpen() {
         return nightSettings != null && nightSettings.isNightWindowOpen();
     }
@@ -195,7 +195,7 @@ public class AssignmentAiRegradeService {
 
     void runOnce() {
         if (nightWindowOpen() || !running.compareAndSet(false, true)) {
-            return; // At night the queue belongs to the night grading run (house model only).
+            return; // At night the queue belongs to the night grading run (house first, then API fallback).
         }
         try {
             // Only current submissions: an older row a resubmit superseded (from before resubmits
@@ -316,7 +316,7 @@ public class AssignmentAiRegradeService {
         long untilNextRun = isRunning ? 0 : Math.max(0, (nextRunAtMillis - System.currentTimeMillis()) / 1000);
         double perGrade = secondsPerGrade();
         if (nightWindowOpen()) {
-            // At night only the house model grades; without one, the cloud queue resumes when the window ends.
+            // The night run owns grading during this window, including its API fallback.
             boolean house = houseModel != null && houseModel.isAvailable();
             isRunning = house && isRunning;
             untilNextRun = house ? (isRunning ? 0 : untilNextRun)
@@ -472,7 +472,7 @@ public class AssignmentAiRegradeService {
     /**
      * Grades one submission once and returns the outcome, or null when it was skipped or threw.
      * {@code flaggedOnly} skips it unless it is still flagged, and clears the flag when it turns out
-     * not gradeable. {@code overnight} asks only the house model.
+     * not gradeable. {@code overnight} prefers the house model, then uses the ordinary API cascade.
      */
     GradingOutcome gradeOnce(Long submissionId, Assignment assignment, boolean flaggedOnly, boolean overnight) {
         try {

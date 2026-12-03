@@ -105,16 +105,13 @@ class AssignmentNightGradingServiceTest {
     }
 
     @Test
-    void withoutAHouseModelTheTickGradesNothingAndCallsNoModel() {
+    void withoutAHouseModelTheTickStillRunsGradingFallback() {
         queued.add(submissionRow(1, 5));
         when(house.isAvailable()).thenReturn(false);
-
+        gradesSucceed();
         night.tick();
-
-        verify(queue, never()).tryAcquireRun();
-        verify(queue, never()).gradeOnce(anyLong(), any(), anyBoolean(), anyBoolean());
-        verify(queue, never()).ensureAiRubric(any(), anyBoolean());
-        assertEquals(1, night.waiting().queued());
+        verify(queue).gradeOnce(1L, homework, true, true);
+        assertEquals(1, night.status().lastRun().graded());
     }
 
     @Test
@@ -195,22 +192,23 @@ class AssignmentNightGradingServiceTest {
 
         night.tick();
 
-        assertEquals("house model unavailable", night.status().lastRun().endReason());
+        assertEquals("no work left", night.status().lastRun().endReason());
         when(house.isAvailable()).thenReturn(true);
-        assertNotNull(night.nextItem()); // Not marked as tried, so it is retried once the server is back.
+        assertNull(night.nextItem()); // Exhaustion is tried once per night, not in a tight retry loop.
     }
 
     @Test
-    void aRubricThatCantBeMadeSkipsThatAssignmentsSubmissionsTonight() {
+    void missingRubricStillAllowsSharedGraderDefault() {
         queued.add(submissionRow(1, 5));
         queued.add(submissionRow(2, 5));
         when(queue.ensureAiRubric(homework, true)).thenReturn(false);
 
         night.tick();
 
-        verify(queue, never()).gradeOnce(anyLong(), any(), anyBoolean(), anyBoolean());
+        verify(queue).gradeOnce(1L, homework, true, true);
+        verify(queue).gradeOnce(2L, homework, true, true);
         assertNull(night.nextItem());
-        assertEquals(1, night.status().lastRun().failed());
+        assertEquals(2, night.status().lastRun().failed());
     }
 
     @Test
@@ -232,15 +230,15 @@ class AssignmentNightGradingServiceTest {
     }
 
     @Test
-    void startNowWithoutAHouseModelOnlyReportsTheCounts() {
+    void startNowWithoutAHouseModelRunsApiFallback() {
         queued.add(submissionRow(1, 5));
         when(house.isConfigured()).thenReturn(false);
 
         var result = night.startNow();
 
-        assertEquals("no_house_model", result.status());
+        assertEquals("started", result.status());
         assertEquals(1, result.waiting().queued());
-        verify(queue, never()).tryAcquireRun();
+        verify(queue).tryAcquireRun();
     }
 
     @Test
@@ -397,7 +395,7 @@ class AssignmentNightGradingServiceTest {
         void runNowStatuses() {
             UserDetails teacher = signIn("niko", true, false);
             when(house.isConfigured()).thenReturn(false);
-            assertEquals(HttpStatus.OK, api.runNow(teacher).getStatusCode());
+            assertEquals(HttpStatus.ACCEPTED, api.runNow(teacher).getStatusCode());
             when(house.isConfigured()).thenReturn(true);
             when(queue.tryAcquireRun()).thenReturn(false);
             assertEquals(HttpStatus.CONFLICT, api.runNow(teacher).getStatusCode());
