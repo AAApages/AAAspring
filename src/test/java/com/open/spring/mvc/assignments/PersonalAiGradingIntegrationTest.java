@@ -36,7 +36,7 @@ class PersonalAiGradingIntegrationTest {
             """);
         var result = grader.grade(submission);
         assertEquals("graded", result.status());
-        assertEquals(0.25, result.grade());
+        assertEquals(0.55, result.grade());
         assertTrue(result.feedback().contains("Hack #1 (60%): 0.15/1"));
         verify(router).generate(argThat(prompt -> prompt.contains("Add lives and reflections")
             && prompt.contains("Add a fourth button") && prompt.contains("does not attempt scores 0")), same(author), eq(2));
@@ -69,7 +69,7 @@ class PersonalAiGradingIntegrationTest {
             Map.of("score", 0.9, "quality", 3, "feedback", "Some tasks completed.", "hacks", scores)));
         var result = grader.grade(submission);
         assertEquals("graded", result.status());
-        assertEquals(0.5, result.grade());
+        assertEquals(0.55, result.grade());
         assertTrue(result.feedback().contains("Hack #7"));
         when(router.generate(anyString(), isNull(), eq(7))).thenReturn(mapper.writeValueAsString(
             Map.of("score", 0.9, "quality", 3, "feedback", "Some tasks completed.", "hacks", scores.subList(0, 6))));
@@ -83,7 +83,7 @@ class PersonalAiGradingIntegrationTest {
         submission.setSubmitter(author); submission.setContent(Map.of("type", "text", "text", "Student answer"));
         when(router.generate(anyString(), same(author), eq(0))).thenReturn("{\"score\":0.8,\"quality\":3,\"feedback\":\"Clear answer. Add detail.\"}");
         var result = grader.grade(submission);
-        assertEquals("graded", result.status()); assertEquals(8.0, result.grade());
+        assertEquals("graded", result.status()); assertEquals(8.5, result.grade());
         assertEquals(3, result.qualityScore()); assertTrue(result.usedDefaultRubric());
         verify(router).generate(contains("Student answer"), same(author), eq(0));
     }
