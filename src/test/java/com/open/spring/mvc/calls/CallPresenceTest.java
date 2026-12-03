@@ -96,6 +96,30 @@ class CallPresenceTest {
     }
 
     @Test
+    void anEmptyRoomIsClearedOnlyIfNobodyCameOrWentSinceItEmptied() {
+        presence.joined("room-1", "c1", ADA);
+        presence.left("room-1", "c1");
+        long emptied = presence.version("room-1");
+        presence.markRemoved("room-1", "id-niko");
+        presence.joined("room-1", "c2", ADA);
+        presence.left("room-1", "c2");
+
+        assertFalse(presence.clearIfEmptySince("room-1", emptied), "Ada came and went since");
+        assertEquals(Set.of("id-niko"), presence.removed("room-1"));
+
+        assertTrue(presence.clearIfEmptySince("room-1", presence.version("room-1")));
+        assertEquals(Set.of(), presence.removed("room-1"));
+    }
+
+    @Test
+    void aRoomSomeoneIsInIsNeverClearedAsEmpty() {
+        presence.joined("room-1", "c1", ADA);
+
+        assertFalse(presence.clearIfEmptySince("room-1", presence.version("room-1")));
+        assertTrue(presence.isPresent("room-1", "id-ada"));
+    }
+
+    @Test
     void removalIsPerRoom() {
         presence.markRemoved("room-1", "id-ada");
 

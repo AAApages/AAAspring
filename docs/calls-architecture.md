@@ -119,7 +119,15 @@ Galène has no webhooks. Instead Spring keeps a WebSocket of its own to each roo
 connects when someone asks for a pass, stays while anyone is in the room, and leaves once the room
 is empty and every pass it gave out for it has run out. A connection that drops while people are in
 the room is made again every 3 seconds, 20 times; after that the room counts as empty. When Spring
-starts, it connects to every room it thinks is live, to catch up with who is in it.
+starts, it connects to every room it thinks is live, to catch up with who is in it, and keeps trying
+the same way until it does. If Spring can't record what it caught up on, it leaves the room, and
+the next pass request connects again.
+
+The group sets Galène's `autokick`: Galène lets nobody but an operator into a room with no
+operator, and sends everyone out once the last operator leaves. Spring is the only operator and
+joins before it hands out a pass, so a call goes on only while Spring is in it to apply the rules.
+When Spring restarts or loses Galène, the people in its calls are sent out with Galène's own
+message, and their pages offer Rejoin.
 
 On joining, Galène sends the whole room to Spring; a `setdata` Spring sends right after is answered
 after that list, so its answer marks the list as complete. From then on Galène reports each
@@ -133,8 +141,14 @@ connection (one browser tab) that joins or leaves, by its client id and the pass
 - Otherwise the person is present, gets an attendance row (one per person), and the room turns
   `LIVE`.
 - When their last connection leaves, their attendance row closes. Ten seconds after the room
-  empties (so a reload doesn't end the call), presence, removals and pauses for the room are
-  forgotten, open rows close, and the room turns `IDLE` with `endedAt` set.
+  last emptied (so a reload doesn't end the call), presence, removals and pauses for the room are
+  forgotten, open rows close, and the room turns `IDLE` with `endedAt` set. Someone joining or
+  leaving in those ten seconds starts them over.
+- When Spring catches up after its connection dropped, a connection id Galène now lists under
+  someone else counts as one person leaving and another arriving, so the newcomer is checked too.
+- Attendance is a record, not part of the rules: when a row can't be written, Spring logs it and
+  the rules and the room's people still hear about the change. When it can't read the row that says
+  who someone is after a restart, that person is sent out with `REJOIN` to ask for a pass.
 
 A send-out is Galène's `kick`, whose message is Spring's reason (`REJOIN`, `REMOVED`, `PAUSED`,
 `WAITING_FOR_SUPERVISOR`, `ENDED`); the page reads it to know where to go.

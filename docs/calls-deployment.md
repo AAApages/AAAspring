@@ -46,11 +46,14 @@ directory, and make `data` and `groups` next to them.
 
 `groups/ocs.json` is the one group every call lives under. Each call is the subgroup
 `ocs/<room>`, made when the first person joins and gone when the last leaves, so Spring never
-creates groups. It has no users, so nobody can join without a pass from Spring:
+creates groups. It has no users, so nobody can join without a pass from Spring. `autokick` sends
+everyone out of a call that Spring, its only operator, isn't in, so nobody stays in a call the
+safety rules can't see. A Spring restart drops the calls in progress, and their pages offer Rejoin:
 
 ```json
 {
     "auto-subgroups": true,
+    "autokick": true,
     "authKeys": [
         {"kty": "oct", "alg": "HS256", "k": "<the key from step 2>"}
     ]
@@ -107,7 +110,7 @@ with the key in place of `<key>`:
 ```bash
 mkdir -p data groups
 echo '{"allowOrigin": ["http://localhost:4500", "http://127.0.0.1:4500"]}' > data/config.json
-echo '{"auto-subgroups": true, "authKeys": [{"kty": "oct", "alg": "HS256", "k": "<key>"}]}' > groups/ocs.json
+echo '{"auto-subgroups": true, "autokick": true, "authKeys": [{"kty": "oct", "alg": "HS256", "k": "<key>"}]}' > groups/ocs.json
 chmod 600 groups/ocs.json
 ```
 

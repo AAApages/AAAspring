@@ -29,8 +29,9 @@ import okhttp3.WebSocketListener;
  * someone asks for a pass (ready, which waits until Spring knows who is in the room, since the safety
  * rules read that), keeps it while anyone is in the room, and loses it once the room is empty and
  * every pass Spring gave out for it has run out. A connection that drops while people are in the
- * room is made again, RECONNECT_TRIES times; then Spring counts the room as empty. What the
- * connections hear goes to GaleneEvents (CallConnectionService).
+ * room is made again, RECONNECT_TRIES times; then Spring counts the room as empty. A room Spring
+ * watches after a restart is tried the same way until it catches up, since nobody may ask for a pass
+ * to bring it up to date. What the connections hear goes to GaleneEvents (CallConnectionService).
  */
 @Component
 public class GaleneModerators implements GaleneModerator.Listener {
@@ -141,9 +142,11 @@ public class GaleneModerators implements GaleneModerator.Listener {
         try {
             events.get().synced(moderator.room(), connections);
         } catch (RuntimeException e) {
-            // Spring doesn't know who is in the room, so it gives out no pass for it.
+            // Spring doesn't know who is in the room, so it gives out no pass for it. It leaves, so the
+            // next pass request connects again and tries again.
             logger.error("Call room {} could not be brought up to date with Galène", moderator.room(), e);
             waiting.completeExceptionally(e);
+            forget(moderator);
             return;
         }
         waiting.complete(null);
@@ -181,10 +184,13 @@ public class GaleneModerators implements GaleneModerator.Listener {
             }
             entry.moderator = null;
             CompletableFuture<Void> failed = entry.synced;
+            boolean caughtUp = failed.isDone() && !failed.isCompletedExceptionally();
             entry.synced = new CompletableFuture<>();
             failed.completeExceptionally(new IllegalStateException("Galène closed Spring's connection to room " + room));
-            // Nobody to watch: the next pass request connects again.
-            if (moderator.connections().isEmpty() && entry.reconnects == 0) {
+            // Nobody to watch: the next pass request connects again. A room watched after a restart
+            // that never caught up is tried again instead, since nobody may ask for a pass for it.
+            boolean watching = entry.lastPass == null && !caughtUp;
+            if (moderator.connections().isEmpty() && entry.reconnects == 0 && !watching) {
                 rooms.remove(room);
                 return;
             }
@@ -201,6 +207,20 @@ public class GaleneModerators implements GaleneModerator.Listener {
         if (giveUp) {
             logger.warn("Spring couldn't reach Galène for call room {}, so it counts the room as empty", room);
             report(() -> events.get().synced(room, Map.of()), room);
+        }
+    }
+
+    // Drops the room's connection if this is still it, and leaves Galène's room.
+    private void forget(GaleneModerator moderator) {
+        boolean leave;
+        synchronized (this) {
+            leave = current(moderator) != null;
+            if (leave) {
+                rooms.remove(moderator.room());
+            }
+        }
+        if (leave) {
+            moderator.leave();
         }
     }
 

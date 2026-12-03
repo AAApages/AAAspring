@@ -1,15 +1,18 @@
 package com.open.spring.mvc.calls;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -19,6 +22,7 @@ import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.CannotAcquireLockException;
 
 import com.open.spring.mvc.person.Person;
 
@@ -124,6 +128,23 @@ class CallConnectionServiceTest {
     }
 
     @Test
+    void theCallEndsTenSecondsAfterTheRoomLastEmptiedNotAfterTheFirstTime() {
+        CallParticipant ada = passFor("ada", "ROLE_STUDENT");
+        joined("c1", ada);
+        left("c1", ada); // empty at 0 s
+        store.scheduler.advance(Duration.ofSeconds(5));
+        joined("c2", ada); // back at 5 s
+        store.scheduler.advance(Duration.ofSeconds(4));
+        left("c2", ada); // empty again at 9 s
+
+        store.scheduler.advance(Duration.ofSeconds(1));
+        assertEquals(CallState.LIVE, room.getState(), "10 s after the first time it emptied, it has only been empty 1 s");
+
+        store.scheduler.advance(Duration.ofSeconds(9));
+        assertEquals(CallState.IDLE, room.getState());
+    }
+
+    @Test
     void aQuickRejoinKeepsTheCallLive() {
         CallParticipant ada = passFor("ada", "ROLE_STUDENT");
         joined("c1", ada);
@@ -214,6 +235,49 @@ class CallConnectionServiceTest {
     }
 
     @Test
+    void aJoinWhoseAttendanceCantBeWrittenStillCountsAndIsAnnounced() {
+        CallParticipant ada = passFor("ada", "ROLE_STUDENT");
+        when(store.attendance.findFirstByCallRoomIdAndIdentityAndLeftAtIsNull(anyLong(), anyString()))
+                .thenThrow(new CannotAcquireLockException("database is locked"));
+
+        joined("c1", ada);
+
+        assertTrue(present(ada));
+        assertEquals(CallState.LIVE, room.getState());
+        verify(store.galene, atLeastOnce()).publish(eq(roomName), any());
+    }
+
+    @Test
+    void attendanceThatCantBeWrittenDoesntStopTheSafetyRules() {
+        CallParticipant mort = passFor("mort", "ROLE_TEACHER");
+        CallParticipant ada = passFor("ada", "ROLE_STUDENT");
+        CallParticipant grace = passFor("grace", "ROLE_STUDENT", "ROLE_MENTOR");
+        joined("c-t", mort);
+        joined("c-a", ada);
+        joined("c-g", grace);
+        when(store.attendance.findFirstByCallRoomIdAndIdentityAndLeftAtIsNull(anyLong(), anyString()))
+                .thenThrow(new CannotAcquireLockException("database is locked"));
+
+        left("c-t", mort);
+
+        assertFalse(present(mort));
+        verify(store.galene).kick(roomName, grace.identity(), "WAITING_FOR_SUPERVISOR");
+    }
+
+    @Test
+    void someoneSpringCantLookUpInAttendanceIsSentOutToAskForAPass() {
+        String stranger = CallTestStore.identityOf("ada"); // no pass since Spring restarted
+        when(store.attendance.findFirstByCallRoomIdAndIdentityAndLeftAtIsNull(anyLong(), anyString()))
+                .thenThrow(new CannotAcquireLockException("database is locked"));
+
+        store.connections.joined(roomName, "c1", stranger);
+        store.scheduler.runDue();
+
+        verify(store.galene).kickConnection(roomName, "c1", "REJOIN");
+        assertTrue(store.presence.present(roomName).isEmpty());
+    }
+
+    @Test
     void aConnectionSentOutChangesNothingWhenItLeaves() {
         CallParticipant stranger = new CallParticipant(CallTestStore.identityOf("ada"), "ada", Set.of("ROLE_STUDENT"));
         joined("c1", stranger);
@@ -250,6 +314,21 @@ class CallConnectionServiceTest {
         CallAttendanceEntity adaRow = store.attendanceRows().get(0);
         assertNotNull(adaRow.getLeftAt());
         assertEquals(2, store.attendanceRows().size());
+    }
+
+    @Test
+    void catchingUpChecksAConnectionWhoseIdNowNamesSomeoneElse() {
+        CallParticipant ada = passFor("ada", "ROLE_STUDENT");
+        joined("c1", ada);
+        String stranger = CallTestStore.identityOf("grace"); // Spring gave her no pass
+
+        // While Spring's connection was down, Ada left and someone else joined with the same connection id.
+        store.connections.synced(roomName, Map.of("c1", stranger));
+        store.scheduler.runDue();
+
+        assertFalse(present(ada));
+        assertNotNull(store.attendanceRows().get(0).getLeftAt());
+        verify(store.galene).kickConnection(roomName, "c1", "REJOIN");
     }
 
     @Test

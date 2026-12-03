@@ -63,9 +63,12 @@ public class CallSupervisor {
         scheduler.schedule(() -> reconcile(room), Duration.ZERO);
     }
 
-    /** A moderator paused this person: they get no pass for the room until release. */
-    public synchronized void hold(String room, CallParticipant participant) {
-        watch(room).held.put(participant.identity(), participant);
+    /**
+     * A moderator paused this person: they get no pass for the room until release. True unless an
+     * earlier pause already held them.
+     */
+    public synchronized boolean hold(String room, CallParticipant participant) {
+        return watch(room).held.put(participant.identity(), participant) == null;
     }
 
     /** Ends a moderator's pause: the person who was held, or null if nobody was. */

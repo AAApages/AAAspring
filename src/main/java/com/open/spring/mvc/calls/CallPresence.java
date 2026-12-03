@@ -24,15 +24,26 @@ public class CallPresence {
     private final Map<String, Map<String, CallParticipant>> connections = new HashMap<>();
     private final Map<String, Set<String>> removedIdentities = new HashMap<>();
     private final Map<String, CallParticipant> passHolders = new HashMap<>();
+    private final Map<String, Long> versions = new HashMap<>(); // goes up with every join and leave, never reset
 
     public synchronized void joined(String room, String connection, CallParticipant participant) {
         connections.computeIfAbsent(room, key -> new LinkedHashMap<>()).put(connection, participant);
+        changed(room);
     }
 
     /** True when the connection was counted; false for one Spring sent out on joining, or one already gone. */
     public synchronized boolean left(String room, String connection) {
         Map<String, CallParticipant> inRoom = connections.get(room);
-        return inRoom != null && inRoom.remove(connection) != null;
+        boolean counted = inRoom != null && inRoom.remove(connection) != null;
+        if (counted) {
+            changed(room);
+        }
+        return counted;
+    }
+
+    /** A number that goes up whenever someone joins or leaves the room, to tell later whether anyone did. */
+    public synchronized long version(String room) {
+        return versions.getOrDefault(room, 0L);
     }
 
     /** Everyone connected to the room, once each however many connections they have. */
@@ -75,5 +86,21 @@ public class CallPresence {
     public synchronized void clear(String room) {
         connections.remove(room);
         removedIdentities.remove(room);
+    }
+
+    /**
+     * Clears the room as clear does, but only while nobody is in it and nobody has joined or left
+     * since version. It checks and clears in one step, so someone joining just then isn't wiped.
+     */
+    public synchronized boolean clearIfEmptySince(String room, long version) {
+        if (!connections.getOrDefault(room, Map.of()).isEmpty() || version(room) != version) {
+            return false;
+        }
+        clear(room);
+        return true;
+    }
+
+    private void changed(String room) {
+        versions.merge(room, 1L, Long::sum);
     }
 }

@@ -20,7 +20,8 @@ import org.springframework.transaction.annotation.Transactional;
  * connection is checked first. Someone Spring gave no pass to is sent out to ask for one (REJOIN);
  * someone removed, paused, or whom the rules would make wait is sent out with that reason, so a
  * pass reused after things changed gets nobody in. A call ends a short while after its last person
- * leaves, so reloading the page doesn't end it. Rooms Spring didn't make are ignored.
+ * leaves, so reloading the page doesn't end it. Rooms Spring didn't make are ignored. Attendance is a
+ * record, not part of the rules: when it can't be written, the room carries on.
  */
 @Service
 public class CallConnectionService implements GaleneEvents {
@@ -59,7 +60,10 @@ public class CallConnectionService implements GaleneEvents {
         this.scheduler = scheduler;
     }
 
-    /** Spring caught up with the room: whoever it thought was here and isn't left, and whoever is new arrives. */
+    /**
+     * Spring caught up with the room: whoever it thought was here and isn't left, and whoever is new
+     * arrives. A connection id Galène now gives to someone else counts as one leaving and one arriving.
+     */
     @Override
     @Transactional
     public void synced(String roomName, Map<String, String> connections) {
@@ -71,12 +75,13 @@ public class CallConnectionService implements GaleneEvents {
         Map<String, CallParticipant> known = presence.connections(roomName);
         boolean changed = false;
         for (Map.Entry<String, CallParticipant> was : known.entrySet()) {
-            if (!connections.containsKey(was.getKey())) {
+            if (!was.getValue().identity().equals(connections.get(was.getKey()))) {
                 changed |= depart(room, was.getKey(), was.getValue().identity());
             }
         }
         for (Map.Entry<String, String> now : connections.entrySet()) {
-            if (!known.containsKey(now.getKey())) {
+            CallParticipant was = known.get(now.getKey());
+            if (was == null || !was.identity().equals(now.getValue())) {
                 changed |= arrive(room, now.getKey(), now.getValue());
             }
         }
@@ -109,11 +114,16 @@ public class CallConnectionService implements GaleneEvents {
         });
     }
 
-    /** The call is over (a moderator ended it, or its room stayed empty): its people, holds and attendance end with it. */
+    /** A moderator ended the call: its people, holds and attendance end with it. */
     @Transactional
     public void finished(CallRoomEntity room) {
+        presence.clear(room.getRoomName());
+        endCall(room);
+    }
+
+    // What ending a call does once its people are cleared: holds, attendance, the room's state and the chat's notice.
+    private void endCall(CallRoomEntity room) {
         String roomName = room.getRoomName();
-        presence.clear(roomName);
         supervisor.forget(roomName);
         attendance.roomFinished(room);
         if (room.getState() == CallState.LIVE) {
@@ -142,7 +152,7 @@ public class CallConnectionService implements GaleneEvents {
         String roomName = room.getRoomName();
         CallParticipant who = presence.holderOf(identity);
         if (who == null) {
-            who = attendance.openParticipant(room, identity).orElse(null); // in the room before Spring restarted
+            who = recordedParticipant(room, identity); // in the room before Spring restarted
         }
         String refusal = refusal(roomName, identity, who);
         if (refusal != null) {
@@ -150,7 +160,8 @@ public class CallConnectionService implements GaleneEvents {
             return false;
         }
         presence.joined(roomName, connection, who);
-        attendance.joined(room, who);
+        CallParticipant joining = who;
+        record(() -> attendance.joined(room, joining), roomName);
         if (room.getState() != CallState.LIVE) {
             room.setState(CallState.LIVE);
             room.setStartedAt(Instant.now());
@@ -158,6 +169,25 @@ public class CallConnectionService implements GaleneEvents {
             rooms.save(room);
         }
         return true;
+    }
+
+    // Who an open attendance row says this is. When it can't be read, nobody: they are sent out to ask for a pass.
+    private CallParticipant recordedParticipant(CallRoomEntity room, String identity) {
+        try {
+            return attendance.openParticipant(room, identity).orElse(null);
+        } catch (RuntimeException e) {
+            logger.error("Attendance for call room {} could not be read", room.getRoomName(), e);
+            return null;
+        }
+    }
+
+    // Writes attendance; a failure is logged, and the rules and the room's people still hear about the change.
+    private static void record(Runnable write, String roomName) {
+        try {
+            write.run();
+        } catch (RuntimeException e) {
+            logger.error("Attendance for call room {} could not be recorded", roomName, e);
+        }
     }
 
     // Why this connection may not be in the room, or null when it may.
@@ -179,7 +209,7 @@ public class CallConnectionService implements GaleneEvents {
             return false;
         }
         if (!presence.isPresent(roomName, identity)) {
-            attendance.left(room, identity);
+            record(() -> attendance.left(room, identity), roomName);
         }
         return true;
     }
@@ -197,16 +227,17 @@ public class CallConnectionService implements GaleneEvents {
     }
 
     private void scheduleFinish(String roomName) {
-        scheduler.schedule(() -> finishIfEmpty(roomName), FINISH_AFTER);
+        long emptied = presence.version(roomName);
+        scheduler.schedule(() -> finishIfEmpty(roomName, emptied), FINISH_AFTER);
     }
 
-    // Runs on the scheduler: the room is still empty, so the call is over.
-    private void finishIfEmpty(String roomName) {
-        if (!presence.present(roomName).isEmpty()) {
-            return;
-        }
+    // Runs on the scheduler: if nobody has joined or left since the room emptied, the call is over.
+    private void finishIfEmpty(String roomName, long emptied) {
         try {
-            rooms.findByRoomName(roomName).filter(room -> room.getState() == CallState.LIVE).ifPresent(this::finished);
+            Optional<CallRoomEntity> live = rooms.findByRoomName(roomName).filter(room -> room.getState() == CallState.LIVE);
+            if (live.isPresent() && presence.clearIfEmptySince(roomName, emptied)) {
+                endCall(live.get());
+            }
         } catch (RuntimeException e) {
             logger.error("Call room {} could not be marked as ended", roomName, e);
         }

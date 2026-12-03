@@ -156,6 +156,18 @@ class CallModerationHttpTest {
     }
 
     @Test
+    void aSecondPauseThatCantReachGaleneKeepsTheFirst() throws Exception {
+        connected("c-ada", "ada", "ROLE_STUDENT");
+        act(teacher, "/participants/" + adaId + "/pause").andExpect(status().isNoContent());
+        // Before Galène reports her gone, Spring loses its connection and a second Pause comes in.
+        when(store.galene.kick(roomName, adaId, "PAUSED")).thenReturn(false);
+
+        act(teacher, "/participants/" + adaId + "/pause").andExpect(status().isServiceUnavailable());
+
+        assertTrue(store.supervisor.isHeld(roomName, adaId), "the first pause still holds");
+    }
+
+    @Test
     void moderatorRemovesAndTheTokenIsThenRefused() throws Exception {
         connected("c-ada", "ada", "ROLE_STUDENT");
 

@@ -43,9 +43,11 @@ public class CallModerationService {
                 .filter(present -> present.identity().equals(identity))
                 .findFirst()
                 .orElseThrow(() -> new CallException(HttpStatus.NOT_FOUND, "PARTICIPANT_NOT_FOUND"));
-        supervisor.hold(room, participant);
+        boolean newHold = supervisor.hold(room, participant);
         if (!moderators.kick(room, identity, CallConnectionService.PAUSED)) {
-            supervisor.release(room, identity);
+            if (newHold) {
+                supervisor.release(room, identity); // only this request's hold: an earlier pause stands
+            }
             throw new CallException(HttpStatus.SERVICE_UNAVAILABLE, "MEDIA_UNAVAILABLE");
         }
         directory.publish(room);

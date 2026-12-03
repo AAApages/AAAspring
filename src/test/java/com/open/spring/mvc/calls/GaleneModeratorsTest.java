@@ -67,12 +67,18 @@ class GaleneModeratorsTest {
         }
     }
 
-    /** What reaches CallConnectionService. */
+    /** What reaches CallConnectionService; failSync makes the next catch-up fail, as a database error would. */
     static final class HeardEvents implements GaleneEvents {
         final List<String> heard = new ArrayList<>();
+        RuntimeException failSync;
 
         @Override
         public void synced(String room, Map<String, String> connections) {
+            if (failSync != null) {
+                RuntimeException failure = failSync;
+                failSync = null;
+                throw failure;
+            }
             heard.add("synced " + room + " " + new java.util.TreeMap<>(connections));
         }
 
@@ -242,6 +248,46 @@ class GaleneModeratorsTest {
         scheduler.advance(GaleneModerators.RECONNECT_AFTER);
 
         assertEquals("synced room-a {}", events.heard.get(events.heard.size() - 1));
+        assertEquals(1 + GaleneModerators.RECONNECT_TRIES, galene.endpoints.size());
+    }
+
+    @Test
+    void aCatchUpThatFailsLeavesTheRoomSoTheNextPassRequestTriesAgain() {
+        galene.people.put("room-a", Map.of("c1", "ident-ada"));
+        events.failSync = new IllegalStateException("database is locked");
+
+        assertThrows(CallException.class, () -> moderators.ready("room-a"));
+        assertTrue(galene.lastSocket().closed, "Spring leaves a room it couldn't catch up on");
+
+        moderators.ready("room-a");
+        assertEquals(2, galene.endpoints.size());
+        assertEquals(List.of("synced room-a {c1=ident-ada}"), events.heard);
+    }
+
+    @Test
+    void aRoomWatchedAfterARestartKeepsTryingUntilGaleneAnswers() {
+        galene.answers = false;
+        moderators.watch("room-a");
+        galene.last().closedBySocket(); // Galène wasn't up yet
+
+        galene.answers = true;
+        scheduler.advance(GaleneModerators.RECONNECT_AFTER);
+
+        assertEquals(2, galene.endpoints.size());
+        assertEquals(List.of("synced room-a {}"), events.heard);
+    }
+
+    @Test
+    void aWatchedRoomGaleneNeverAnswersCountsAsEmptyOnceTheTriesRunOut() {
+        galene.answers = false;
+        moderators.watch("room-a");
+        for (int attempt = 0; attempt < GaleneModerators.RECONNECT_TRIES; attempt++) {
+            galene.last().closedBySocket();
+            scheduler.advance(GaleneModerators.RECONNECT_AFTER);
+        }
+        galene.last().closedBySocket();
+
+        assertEquals(List.of("synced room-a {}"), events.heard);
         assertEquals(1 + GaleneModerators.RECONNECT_TRIES, galene.endpoints.size());
     }
 
