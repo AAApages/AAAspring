@@ -2,6 +2,7 @@ package com.open.spring.mvc.calls;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -26,7 +27,7 @@ public final class CallPolicy {
     private CallPolicy() {
     }
 
-    /** Whether this person may join a room with these people in it, and with which grants. */
+    /** Whether this person may join a room with these people in it. */
     public static CallDecision decide(CallPolicySettings settings, Collection<CallParticipant> present,
             CallParticipant joining, Set<String> removed) {
         if (removed.contains(joining.identity())) {
@@ -50,7 +51,7 @@ public final class CallPolicy {
         if (oneOnOne && settings.getOneAdultOneMinor() == OneAdultOneMinor.REQUIRE_SECOND_ADULT) {
             return CallDecision.refused(Outcome.WAIT, "WAITING_FOR_SECOND_ADULT");
         }
-        return new CallDecision(Outcome.ALLOW, null, CallGrants.FULL, oneOnOne);
+        return new CallDecision(Outcome.ALLOW, null, oneOnOne);
     }
 
     /** The supervised people to pause now: minors are connected and no supervisor is. */
@@ -62,6 +63,18 @@ public final class CallPolicy {
                 .filter(participant -> kindOf(settings, participant) == Kind.SUPERVISED)
                 .map(CallParticipant::identity)
                 .collect(Collectors.toUnmodifiableSet());
+    }
+
+    /**
+     * The roles these rules name (supervisor, supervised, minor, moderator, in that order), minor
+     * roles included: they are how Spring knows who in a call is a minor, and what the page labels.
+     */
+    public static List<String> namedRoles(CallPolicySettings settings, Collection<String> roles) {
+        Set<String> named = new LinkedHashSet<>(settings.getSupervisorRoles());
+        named.addAll(settings.getSupervisedRoles());
+        named.addAll(settings.getMinorRoles());
+        named.addAll(settings.getModeratorRoles());
+        return named.stream().filter(roles::contains).toList();
     }
 
     public static boolean canModerate(CallPolicySettings settings, CallParticipant participant) {

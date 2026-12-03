@@ -4,10 +4,10 @@
 
 `mvc/calls` is the Spring side of video calls on OCS. A call happens in a **room**, and each group,
 DM conversation and course has exactly one room, made the first time someone opens it and reused for
-every call after. Spring stores the rooms, decides who may join, hands out short-lived join tokens
-for a LiveKit server, which carries the video, and keeps the safety rules while a call goes on. The
-media never goes through Spring. Setting up the LiveKit server is in
-[calls-deployment.md](calls-deployment.md).
+every call after. Spring stores the rooms, decides who may join, hands out short-lived passes for a
+[Galène](https://galene.org) server (MIT), which carries the video, and keeps the safety rules while
+a call goes on, through a connection of its own to each room in use. The media never goes through
+Spring. Setting up Galène is in [calls-deployment.md](calls-deployment.md).
 
 Calls are **off by default**. With `calls.enabled=false` every `/api/calls` route answers
 404 `{"reason":"calls_disabled"}`, even to a request that would otherwise be refused, no table is
@@ -18,19 +18,19 @@ created, and nothing runs at night. Nothing changes on a server until someone tu
 | Class | Job |
 |---|---|
 | `CallApiRestController` | `/api/calls` routes. Checks the off switch, the page origin and the signed-in person, then asks a service. |
-| `CallWebhookController` | `POST /api/calls/webhook`, LiveKit's signed reports of who joined and left. |
 | `CallRoomService` | Who may join a room, and the find-or-create of each context's room. |
-| `CallTokenService` | A join token: who may join, then the safety rules, then the token. |
-| `CallWebhookService` | What a webhook changes: presence, attendance, the room's state, then the rules. |
-| `CallSupervisor` | Keeps the rules during a call: pauses and resumes people through LiveKit, on its own thread. |
+| `CallTokenService` | A pass: who may join, then the safety rules, then the pass. |
+| `GaleneModerators`, `GaleneModerator` | Spring's connection to each room in use, as the room's only operator: hears joins and leaves, sends kicks and the room's people. |
+| `CallConnectionService` | What a join or leave changes: the checks on a new connection, presence, attendance, the room's state, then the rules. |
+| `CallDirectory` | The room's people (names, role labels, who is paused), handed to every page in the room. |
+| `CallSupervisor` | Keeps the rules during a call (sends a mentor left with students to the lobby), on its own thread, and keeps who a moderator paused. |
 | `CallModerationService` | A moderator pausing, resuming or removing someone, or ending the call. |
-| `CallAttendanceService` | Attendance rows from webhooks, and the nightly clean-up. |
+| `CallAttendanceService` | Attendance rows, and the nightly clean-up. |
 | `CallEvents`, `CallEvent` | "A call is live" frames on the group's or DM's chat topic. |
 | `CallLiveService` | The live calls a person may join, for course pages. |
 | `CallPolicy` | The safety rules, as pure functions of the settings and who is connected. |
-| `CallPresence` | Who is connected to each room and who was removed, in memory, by LiveKit connection. |
-| `LiveKitTokens`, `CallIdentity` | LiveKit's JWT format, and each person's opaque LiveKit identity. |
-| `LiveKitRooms`, `LiveKitWebhookVerifier` | LiveKit's room service over HTTP, and the webhook signature. |
+| `CallPresence` | Who is connected to each room (by Galène connection) and who was removed, in memory, and who each pass was made for. |
+| `GaleneTokens`, `CallIdentity` | Galène's pass format, and each person's opaque identity in Galène. |
 | `CallRoomEntity`, `CallAttendanceEntity` + repositories | The `call_room` and `call_attendance` tables. |
 | `CallRoomTableInitializer`, `CallAttendanceTableInitializer` | Create the tables on boot when calls are on (ddl-auto is `none`). |
 | `CallRequestGuard` | Only OCS pages may call the routes: `X-Origin: client`, an exact origin from `calls.allowed-origins`, JSON on writes. |
@@ -51,21 +51,18 @@ to their calls with no calls code. Role names come only from `application.proper
 
 ## REST operations
 
-Every route but the webhook needs a signed-in person (the default `/api/**` rule in
-`SecurityConfig`) and the page headers the guard checks. The webhook needs `ROLE_CALLS_WEBHOOK`,
-which no account holds: `LiveKitWebhookAuthenticationFilter` gives it to a request that carries
-LiveKit's signature, and `permissions.json` lists the webhook under that role. Errors are
-`{"reason": ...}`.
+Every route needs a signed-in person (the default `/api/**` rule in `SecurityConfig`) and the page
+headers the guard checks. Galène has no webhooks, so nothing calls Spring from outside: Spring
+connects to Galène. Errors are `{"reason": ...}`.
 
 | Route | Answers |
 |---|---|
-| `POST /api/calls` `{"contextType":"GROUP","contextKey":"12","purpose":"standup"}` | 200 `{"id","state","title","contextType","contextKey","purpose","participantCount"}`; 400 `UNKNOWN_CONTEXT_TYPE`, `UNKNOWN_PURPOSE` or `invalid_body`; 403 `NOT_A_MEMBER`; 404 `UNKNOWN_CONTEXT` (no such group or DM, or a course not in `courses.class-groups`) |
+| `POST /api/calls` `{"contextType":"GROUP","contextKey":"12","purpose":"standup"}` | 200 `{"id","state","title","contextType","contextKey","purpose","participantCount","paused"}`; 400 `UNKNOWN_CONTEXT_TYPE`, `UNKNOWN_PURPOSE` or `invalid_body`; 403 `NOT_A_MEMBER`; 404 `UNKNOWN_CONTEXT` (no such group or DM, or a course not in `courses.class-groups`) |
 | `GET /api/calls/{id}` | 200 the same fields; 403 `NOT_A_MEMBER`; 404 `CALL_NOT_FOUND` |
-| `POST /api/calls/{id}/token` | 200 `{"url","token","expiresIn":600,"canModerate"}`; 403 `WAITING_FOR_SUPERVISOR`, `WAITING_FOR_SECOND_ADULT`, `REMOVED` or `NOT_A_MEMBER`; 503 `MEDIA_UNAVAILABLE` while `calls.livekit.*` isn't set |
-| `POST /api/calls/{id}/participants/{identity}/pause`, `/resume`, `/remove` | 204; 403 `NOT_A_MODERATOR`; 404 `PARTICIPANT_NOT_FOUND` (pause, resume); 409 `WAITING_FOR_SUPERVISOR` (resume while the rules keep them paused); 503 `MEDIA_UNAVAILABLE` |
+| `POST /api/calls/{id}/token` | 200 `{"url","group","token","expiresIn":60,"canModerate"}`; 403 `WAITING_FOR_SUPERVISOR`, `WAITING_FOR_SECOND_ADULT`, `PAUSED`, `REMOVED` or `NOT_A_MEMBER`; 503 `MEDIA_UNAVAILABLE` while `calls.galene.*` isn't set or Galène doesn't answer |
+| `POST /api/calls/{id}/participants/{identity}/pause`, `/resume`, `/remove` | 204; 403 `NOT_A_MODERATOR`; 404 `PARTICIPANT_NOT_FOUND` (pause someone not connected, resume someone nobody paused); 409 `WAITING_FOR_SUPERVISOR` (resume while the rules would keep them waiting; the pause is over anyway); 503 `MEDIA_UNAVAILABLE` |
 | `POST /api/calls/{id}/end` | 204; 403 `NOT_A_MODERATOR`; 503 `MEDIA_UNAVAILABLE` |
 | `GET /api/calls/live?course=csa` | 200 `[{"id","title","contextType","count","oneOnOne"}]`: the live calls with someone in them that the caller may join; with `course`, that course's room and its teams' group rooms |
-| `POST /api/calls/webhook` (LiveKit only, signed in by its signature) | 200; the chain's 401 (403 for a signed-in account) without LiveKit's signature over the body, or with a body over 64 KB; 404 `calls_disabled` for a signed request while calls are off and LiveKit is still set up |
 | any route | 401 `unauthorized`, 403 `origin_rejected`, 404 `calls_disabled`; 503 `CALLS_UNAVAILABLE` when the database fails (for example, a table couldn't be created) |
 
 - `contextType` is `GROUP`, `DM` or `COURSE`. `contextKey` is the group's or DM's id, or the course
@@ -74,12 +71,14 @@ LiveKit's signature, and `permissions.json` lists the webhook under that role. E
   It is chosen when a room opens: opening an idle room again changes it, and a live call keeps the
   purpose it started with.
 - `title` is the group's or course's name, and `null` for a DM, whose page names it.
-- `state` is `IDLE` or `LIVE`; `participantCount` counts people, not tabs.
-- The LiveKit room name (a random UUID) and who first opened the room are never sent.
+- `state` is `IDLE` or `LIVE`; `participantCount` counts people, not tabs. `paused` is true while a
+  moderator holds the person asking; their page waits in the lobby and asks again.
+- The room's name (a random UUID) and who first opened the room are never sent; the token's
+  `group` is the room's name on Galène, `<calls.galene.group>/<room name>`.
 - Two people opening a context's first room at the same moment both get the same room: the unique
   key refuses the second insert, and the controller reads the first one's row.
 
-## Join tokens and the safety rules
+## Passes and the safety rules
 
 Students are minors and mentors are adults, so `CallPolicy` applies these rules to every token
 request. The roles come from `calls.policy.*`. Every account starts with `ROLE_STUDENT`, so each
@@ -87,55 +86,93 @@ person counts as the first of these their roles match: a supervisor (`ROLE_TEACH
 `ROLE_ADMIN`), a supervised role (`ROLE_MENTOR`), then a minor (`ROLE_STUDENT`).
 
 - A supervised person and a minor are never connected without a supervisor. Whichever of them asks
-  second while no supervisor is connected gets 403 `WAITING_FOR_SUPERVISOR`, and the page can try
-  again, so neither can see or hear the other before Spring could pause anyone.
+  second while no supervisor is connected gets 403 `WAITING_FOR_SUPERVISOR`, and the page waits and
+  tries again, so neither can see or hear the other.
 - One adult alone with one minor: `ALLOW_AND_LIST` (the default) allows it and marks the call;
   `REQUIRE_SECOND_ADULT` makes whoever would start it wait (403 `WAITING_FOR_SECOND_ADULT`). That
   setting applies when someone joins: if the second adult later leaves, the call goes on. With it,
   adults should join before a student who is alone in the room.
-- A person a moderator removed gets no new token for that call (403 `REMOVED`), because a
-  self-hosted LiveKit can't take back a token it accepted.
+- A person a moderator removed gets no new pass for that call (403 `REMOVED`), and one a moderator
+  paused gets none until resumed (403 `PAUSED`).
 
-The token is a JWT signed HS256 with `calls.livekit.api-secret`, in LiveKit's format: `iss` is the
-API key, `sub` the person's identity, `name` their display name, and `video` the grants. LiveKit
-allows any grant a token leaves out, so every grant is written, and every room power
-(`roomAdmin`, `roomCreate`, `roomList`, `roomRecord`, `canUpdateOwnMetadata`, `hidden`) is false. The
-token lasts `calls.token-ttl-seconds` (600). Its `metadata` lists the roles the rules name (minor
-roles too), which LiveKit hands back in its webhooks. That is how Spring knows who in a call is a
-minor, and the page uses it for labels. A participant can't change their own metadata.
+Before it reads who is connected, Spring joins the room itself (`GaleneModerators.ready`, below),
+so the rules read who is really there; if Galène doesn't answer within 5 seconds the answer is
+503 `MEDIA_UNAVAILABLE`.
+
+The pass is a JWT signed HS256 with `calls.galene.key`, in Galène's format: `sub` is the person's
+identity (Galène's username for them), `aud` the room's URL on Galène
+(`<calls.galene.url>/group/<group>/<room>/`), `permissions` `["present"]` (send and receive
+video), `iat` and `exp`. Nobody but Spring gets `op`, Galène's operator permission, so no browser
+can kick people, change the room's data or see who is connected from where. The pass lasts
+`calls.token-ttl-seconds` (60). Galène checks a pass only when someone joins and can't take one
+back, so Spring checks every join itself (below).
 
 A person's identity is the first 22 characters of the base64url HMAC-SHA256 of `calls:` + their
-uid, keyed with the API secret. It stays the same on every join, and LiveKit never sees a uid or
-email. The room's name is its random UUID.
+uid, keyed with `calls.galene.key`. It stays the same on every join, and Galène never sees a uid,
+name or email. Spring remembers who each pass was made for (`CallPresence`), with the roles the
+rules name.
 
 ## During a call
 
-LiveKit posts to `/api/calls/webhook` when someone joins or leaves and when a room finishes. Each
-request carries a JWT in `Authorization` (LiveKit 1.13 sends it without `Bearer `) whose `sha256`
-claim is the base64 SHA-256 of the body; `LiveKitWebhookVerifier` checks both, first in
-`LiveKitWebhookAuthenticationFilter` (the chain refuses anything else) and again in the
-controller. LiveKit retries and may send events out of order, so each step can run twice: a connection
-(LiveKit's `sid`) that already left, or was in a room that finished, can't come back, and two tabs
-count as one person.
+Galène has no webhooks. Instead Spring keeps a WebSocket of its own to each room in use
+(`GaleneModerators`, one `GaleneModerator` per room), joined with an `op` pass made for it. Spring
+connects when someone asks for a pass, stays while anyone is in the room, and leaves once the room
+is empty and every pass it gave out for it has run out. A connection that drops while people are in
+the room is made again every 3 seconds, 20 times; after that the room counts as empty. When Spring
+starts, it connects to every room it thinks is live, to catch up with who is in it, and keeps trying
+the same way until it does. If Spring can't record what it caught up on, it leaves the room, and
+the next pass request connects again.
 
-- `participant_joined`: the person is present, gets an attendance row (one per person), and the room
-  turns `LIVE`.
-- `participant_left`: when their last connection is gone, their attendance row closes.
-- `room_finished`: presence, removals and pauses for the room are forgotten, open rows close, and the
-  room turns `IDLE` with `endedAt` set.
+The group sets Galène's `autokick`: Galène lets nobody but an operator into a room with no
+operator, and sends everyone out once the last operator leaves. Spring is the only operator and
+joins before it hands out a pass, so a call goes on only while Spring is in it to apply the rules.
+When Spring restarts or loses Galène, the people in its calls are sent out with Galène's own
+message, and their pages offer Rejoin.
 
-After each change `CallSupervisor` checks the rules on its own thread, so the webhook answers 200
-at once; it calls LiveKit outside its lock, so a slow LiveKit never holds up a token request. When
-minors are connected and no supervisor is (the last teacher left), supervised people are paused
-through LiveKit's room service (no publish, no subscribe, no data), at once, or after
-`calls.policy.supervisor-grace-seconds` when that is above 0. When a supervisor is back they get
-full grants again. A LiveKit failure is tried again 5 seconds later. The room service's 404 counts
-as done only when LiveKit says `not_found`; a 404 from a wrong route or a proxy is a failure.
+On joining, Galène sends the whole room to Spring; a `setdata` Spring sends right after is answered
+after that list, so its answer marks the list as complete. From then on Galène reports each
+connection (one browser tab) that joins or leaves, by its client id and the pass's `sub`.
+`CallConnectionService` acts on each:
+
+- A new connection is checked first. Someone Spring gave no pass to is sent out with `REJOIN` (their
+  page asks for a pass), and someone removed, paused, or whom the rules would make wait now is sent
+  out with that reason, so a pass reused after things changed gets nobody in. After a restart, an
+  open attendance row says who someone is. Only that one connection is sent out.
+- Otherwise the person is present, gets an attendance row (one per person), and the room turns
+  `LIVE`.
+- When their last connection leaves, their attendance row closes. Ten seconds after the room
+  last emptied (so a reload doesn't end the call), presence, removals and pauses for the room are
+  forgotten, open rows close, and the room turns `IDLE` with `endedAt` set. Someone joining or
+  leaving in those ten seconds starts them over.
+- When Spring catches up after its connection dropped, a connection id Galène now lists under
+  someone else counts as one person leaving and another arriving, so the newcomer is checked too.
+- Attendance is a record, not part of the rules: when a row can't be written, Spring logs it and
+  the rules and the room's people still hear about the change. What else that join saved, such as
+  the room turning `LIVE`, rolls back with it, and the next join saves it. A catch-up whose saving
+  rolls back this way still counts, since Spring knows who is in the room. When it can't read the
+  row that says who someone is after a restart, that person is sent out with `REJOIN` to ask for a
+  pass.
+
+A send-out is Galène's `kick`, whose message is Spring's reason (`REJOIN`, `REMOVED`, `PAUSED`,
+`WAITING_FOR_SUPERVISOR`, `ENDED`); the page reads it to know where to go.
+
+After each change Spring hands every page in the room the room's people (`CallDirectory`): for each
+identity, the person's name, the roles the rules name (for labels) and whether a moderator paused
+them. It goes out as the room's group data, which only an operator can set, so a page reads names
+and labels from Spring and never from what another browser says about itself.
+
+`CallSupervisor` then checks the rules on its own thread, and it sends its kicks outside its lock,
+so a slow socket never holds up a pass request. When minors are connected and no supervisor is (the
+last teacher left), supervised people are sent to the lobby with `WAITING_FOR_SUPERVISOR`, at once,
+or after `calls.policy.supervisor-grace-seconds` when that is above 0; their page waits and comes
+back when a supervisor is there. A kick Spring couldn't send is tried again 5 seconds later.
 
 Moderators (`calls.policy.moderator-roles`) can pause, resume and remove someone, or end the call.
-A moderator's pause lasts until the moderator resumes them, even through a new token; resuming
-while the rules still keep the person paused is 409. A removal is kept before LiveKit is called,
-so it holds even when LiveKit is down.
+A pause sends the person to the lobby and holds them: they get no pass until a moderator resumes
+them, and they stay on the room's people as paused, so a moderator can resume or remove them from
+there. Resuming while the rules would keep them waiting is 409, and their pause is over either way.
+A removal is kept before Spring sends the person out, so it holds even while Galène is down. Ending
+sends everyone out with `ENDED` and ends the call.
 
 ## Live in the chats
 
@@ -150,9 +187,9 @@ supervisors see every live call there, with the one-adult-one-minor calls marked
 ## Persistence
 
 - `call_room`: `context_type` and `context_key` unique together, and `room_name` unique.
-- `call_attendance`: who was in which room (`call_room_id`, their `identity`, `uid` when Spring
-  gave them their token since it last started, the role names), `joined_at` and `left_at`. Rows
-  are deleted at 3:30 every night once they are `calls.attendance-days` (30) old.
+- `call_attendance`: who was in which room (`call_room_id`, their `identity`, `uid`, the role names
+  the rules name), `joined_at` and `left_at`. Rows are deleted at 3:30 every night once they are
+  `calls.attendance-days` (30) old.
 
 The initializers run `CREATE TABLE IF NOT EXISTS` on boot (SQLite and MySQL), only while calls are
 on. `call_room` already has `started_at` and `ended_at`, since that statement can't add a column to
@@ -165,20 +202,22 @@ On SQLite, Hibernate reports a unique-key failure as `JpaSystemException`; on My
 ## Testing
 
 ```bash
-./mvnw test -Dtest='Call*Test,LiveKit*Test'
+./mvnw test -Dtest='Call*Test,Galene*Test'
 ```
 
 - `CallRoomServiceTest`: who may join, and opening rooms (in-memory store, `CallTestStore`).
-- `CallApiHttpTest`, `CallModerationHttpTest`, `CallWebhookHttpTest`, `CallLiveHttpTest`: the
-  routes, the off switch, the guard, JSON fields and status codes.
+- `CallApiHttpTest`, `CallModerationHttpTest`, `CallLiveHttpTest`: the routes, the off switch, the
+  guard, JSON fields and status codes.
+- `CallConnectionServiceTest`: what a join or leave changes, the checks on a new connection,
+  catching up after a dropped connection or a restart, and a call ending.
+- `CallDirectoryTest`: the room's people as pages get them.
 - `CallEventsTest`: the chat frames and their topics.
-- `CallPolicyTest`, `CallSupervisorTest`: the safety rules, and pausing during a call (with a
-  scheduler and clock the test moves, `ManualCallScheduler`).
-- `CallPresenceTest`, `CallIdentityTest`, `LiveKitTokensTest`, `LiveKitWebhookVerifierTest`:
-  presence, identities, the token and the webhook signature.
-- `LiveKitWebhookAuthenticationFilterTest`, `CallWebhookSecurityTest`: who the webhook filter signs
-  in, and the webhook behind the real filter chain.
-- `LiveKitRoomsTest`: the room service requests, against a stand-in HTTP server.
+- `CallPolicyTest`, `CallSupervisorTest`: the safety rules, and sending a mentor to the lobby during
+  a call (with a scheduler and clock the test moves, `ManualCallScheduler`).
+- `CallPresenceTest`, `CallIdentityTest`, `GaleneTokensTest`: presence, identities and passes.
+- `GaleneModeratorTest`, `GaleneModeratorsTest`: Spring's connection to a room against Galène's
+  protocol, over a stand-in socket and a stand-in server (`FakeGalene`).
+- `CallGaleneFlowTest`: the call services over Spring's real connection to the stand-in server.
 - `CallRoomTableInitializerTest`, `CallAttendanceTableInitializerTest`, `CallAttendanceServiceTest`:
   the tables and the nightly clean-up.
 - `CallPersistenceTest`: the entities through JPA on a SQLite file, against the initializers' tables.

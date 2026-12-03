@@ -62,20 +62,40 @@ class DirectMessageTopicGuardTest {
         assertNull(guard.preSend(frame(StompCommand.SUBSCRIBE, "/topic/dm/1", null), channel));
     }
 
+    /** Typing and read frames: without this the live status line never updates. */
+    @Test
+    void participantCanFollowTheirConversationsStatusTopic() {
+        Message<?> subscribe = frame(StompCommand.SUBSCRIBE, "/topic/dm/1/status", HOP);
+
+        assertSame(subscribe, guard.preSend(subscribe, channel));
+    }
+
+    @Test
+    void theStatusTopicIsRefusedToOutsidersAndSignedOutSockets() {
+        assertNull(guard.preSend(frame(StompCommand.SUBSCRIBE, "/topic/dm/1/status", NIKO), channel));
+        assertNull(guard.preSend(frame(StompCommand.SUBSCRIBE, "/topic/dm/1/status", SIGNED_OUT), channel));
+        assertNull(guard.preSend(frame(StompCommand.SUBSCRIBE, "/topic/dm/1/status", null), channel));
+    }
+
     /** The broker treats these as patterns, so one subscription would match many topics. */
     @ParameterizedTest
     @ValueSource(strings = {"/topic/dm/*", "/topic/dm/**", "/topic/**", "/topic/*/1", "/topic/dm/{id}", "/topic/dm/?",
-            "/topic/group/*"})
+            "/topic/group/*", "/topic/dm/*/status", "/topic/dm/{id}/status", "/topic/dm/1/*"})
     void wildcardSubscriptionsAreRefused(String destination) {
         when(conversations.existsByIdAndParticipantsUid(anyLong(), eq("hop"))).thenReturn(true);
 
         assertNull(guard.preSend(frame(StompCommand.SUBSCRIBE, destination, HOP), channel));
     }
 
-    /** The server only broadcasts to /topic/dm/ + the id as a plain number, so nothing else is a DM topic to allow. */
+    /**
+     * The server only broadcasts to /topic/dm/ + the id as a plain number, with or without /status, so
+     * nothing else is a DM topic to allow.
+     */
     @ParameterizedTest
     @ValueSource(strings = {"/topic/dm/", "/topic/dm/abc", "/topic/dm/1/extra", "/topic/dm/1/", "/topic/dm/01",
-            "/topic/dm/-1", "/topic/dm/0", "/topic/dm/99999999999999999999"})
+            "/topic/dm/-1", "/topic/dm/0", "/topic/dm/99999999999999999999", "/topic/dm/status",
+            "/topic/dm//status", "/topic/dm/01/status", "/topic/dm/abc/status", "/topic/dm/1/status/",
+            "/topic/dm/1/status/status", "/topic/dm/1/STATUS"})
     void oddConversationIdsAreRefused(String destination) {
         when(conversations.existsByIdAndParticipantsUid(anyLong(), eq("hop"))).thenReturn(true);
 
@@ -93,7 +113,7 @@ class DirectMessageTopicGuardTest {
 
     /** The broker relays a client's SEND to every subscriber of any destination starting with /topic. */
     @ParameterizedTest
-    @ValueSource(strings = {"/topic/dm/1", "/topic/group/7", "/topic/anything", "/topicx"})
+    @ValueSource(strings = {"/topic/dm/1", "/topic/dm/1/status", "/topic/group/7", "/topic/anything", "/topicx"})
     void clientCannotSendToAnyTopic(String destination) {
         assertNull(guard.preSend(frame(StompCommand.SEND, destination, HOP), channel));
         assertNull(guard.preSend(frame(StompCommand.SEND, destination, SIGNED_OUT), channel));

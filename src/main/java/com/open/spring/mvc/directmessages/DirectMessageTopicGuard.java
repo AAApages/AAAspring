@@ -22,8 +22,9 @@ import lombok.extern.slf4j.Slf4j;
  * conversation's participants see its messages. Every frame a client sends on {@code /ws-chat}
  * passes through here before the broker:
  * <ul>
- * <li>SUBSCRIBE to {@code /topic/dm/{id}} only for that conversation's participants, using the
- * uid {@link ChatSocketIdentityInterceptor} read from the login cookie.</li>
+ * <li>SUBSCRIBE to {@code /topic/dm/{id}}, and to its typing and read topic
+ * {@code /topic/dm/{id}/status}, only for that conversation's participants, using the uid
+ * {@link ChatSocketIdentityInterceptor} read from the login cookie.</li>
  * <li>No wildcard SUBSCRIBE on any topic. The broker matches {@code *}, {@code **}, {@code ?}
  * and {@code {name}} as patterns, so {@code /topic/**} would get every DM with no id at all.
  * No client uses one.</li>
@@ -122,11 +123,14 @@ public class DirectMessageTopicGuard implements ChannelInterceptor {
     }
 
     /**
-     * The id in {@code /topic/dm/{id}}, accepted only in the exact form the server broadcasts to
-     * ({@code DM_TOPIC_PREFIX + id}), so the id checked is the topic the broker delivers.
+     * The id in {@code /topic/dm/{id}} or {@code /topic/dm/{id}/status}, accepted only in the exact
+     * forms the server broadcasts to, so the id checked is the topic the broker delivers.
      */
     private static Long conversationIdOf(String destination) {
         String id = destination.substring(DirectMessageService.DM_TOPIC_PREFIX.length());
+        if (id.endsWith(DirectMessageService.STATUS_TOPIC_SUFFIX)) {
+            id = id.substring(0, id.length() - DirectMessageService.STATUS_TOPIC_SUFFIX.length());
+        }
         try {
             long value = Long.parseLong(id);
             return value > 0 && Long.toString(value).equals(id) ? value : null;

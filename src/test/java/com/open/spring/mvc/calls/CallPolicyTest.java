@@ -49,13 +49,13 @@ class CallPolicyTest {
     // ---- supervised roles wait for a supervisor ----
 
     @Test
-    void studentsAloneAreAllowedFullGrants() {
-        assertEquals(new CallDecision(ALLOW, null, CallGrants.FULL, false), decide(List.of(S1), S2));
+    void studentsAloneAreAllowed() {
+        assertEquals(new CallDecision(ALLOW, null, false), decide(List.of(S1), S2));
     }
 
     @Test
     void supervisedRoleWaitsWithoutASupervisor() {
-        assertEquals(new CallDecision(WAIT, "WAITING_FOR_SUPERVISOR", CallGrants.PAUSED, false), decide(List.of(S1), M));
+        assertEquals(new CallDecision(WAIT, "WAITING_FOR_SUPERVISOR", false), decide(List.of(S1), M));
     }
 
     @Test
@@ -71,7 +71,7 @@ class CallPolicyTest {
 
     @Test
     void aMinorWaitsWhileAnUnsupervisedMentorIsThere() {
-        assertEquals(new CallDecision(WAIT, "WAITING_FOR_SUPERVISOR", CallGrants.PAUSED, false), decide(List.of(M), S1));
+        assertEquals(new CallDecision(WAIT, "WAITING_FOR_SUPERVISOR", false), decide(List.of(M), S1));
         assertEquals(ALLOW, decide(List.of(M, T), S1).outcome());
     }
 
@@ -133,7 +133,7 @@ class CallPolicyTest {
 
     @Test
     void removedIdentityIsDenied() {
-        assertEquals(new CallDecision(DENY, "REMOVED", CallGrants.PAUSED, false),
+        assertEquals(new CallDecision(DENY, "REMOVED", false),
                 CallPolicy.decide(settings, List.of(S1), S2, Set.of(S2.identity())));
     }
 
@@ -147,6 +147,13 @@ class CallPolicyTest {
     @Test
     void mustPauseNobodyWhileASupervisorIsThere() {
         assertEquals(Set.of(), CallPolicy.mustPause(settings, List.of(S1, M, T)));
+    }
+
+    @Test
+    void onlyTheRolesTheRulesNameAreKeptInTheSettingsOrder() {
+        assertEquals(List.of("ROLE_TEACHER", "ROLE_ADMIN", "ROLE_STUDENT"), CallPolicy.namedRoles(settings, ADMIN.roles()));
+        assertEquals(List.of("ROLE_MENTOR", "ROLE_STUDENT"), CallPolicy.namedRoles(settings, M.roles()));
+        assertEquals(List.of(), CallPolicy.namedRoles(settings, Set.of("ROLE_USER")));
     }
 
     @Test

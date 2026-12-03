@@ -124,7 +124,7 @@ class CallPersistenceTest {
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM call_room", Integer.class));
     }
     @Test
-    void aRoomIsFoundByItsLiveKitName() {
+    void aRoomIsFoundByItsName() {
         CallRoomEntity saved = rooms.save(groupRoom("12"));
 
         assertEquals(saved.getId(), rooms.findByRoomName(saved.getRoomName()).orElseThrow().getId());

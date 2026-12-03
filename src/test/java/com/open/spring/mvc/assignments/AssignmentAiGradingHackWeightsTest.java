@@ -79,7 +79,7 @@ class AssignmentAiGradingHackWeightsTest {
 
     @Test
     void weightedHacksDecideTheGradeInsteadOfTheOverallScore() throws Exception {
-        // Overall 0.85 is ignored: 0.6 * 0.9 + 0.4 * 0.4 = 0.70.
+        // Overall 0.85 is ignored: 0.6 * 0.9 + 0.4 * 0.4 = 0.70, mapped to final band 0.75.
         geminiReply.set("""
                 {"score": 0.85, "quality": 3, "feedback": "Lives work well. The 4th button is missing.",
                  "hacks": [{"hack": "Hack #2", "score": 0.4}, {"hack": "Hack #1", "score": 0.9}]}""");
@@ -87,7 +87,7 @@ class AssignmentAiGradingHackWeightsTest {
         AssignmentAiGradingService.GradeResult result = weightedService().grade(weightedSubmission());
 
         assertEquals("graded", result.status());
-        assertEquals(0.7, result.grade());
+        assertEquals(0.75, result.grade());
         assertEquals("Hack #1 (60%): 0.9/1, Hack #2 (40%): 0.4/1. Lives work well. The 4th button is missing.",
                 result.feedback());
         assertTrue(geminiPrompt.get().contains("Hack #1 (weight 60%): Add-Lives Challenge Instructions"));

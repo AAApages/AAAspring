@@ -29,11 +29,11 @@ final class SampleLabels {
             new Label("POST /authenticate", "anyone", "permitAll"),
             new Label("POST /api/person/create", "anyone", "permitAll for POST on this path"),
             new Label("GET /api/person/uid/{uid}", "anyone", "permitAll for GET /api/person/uid/**"),
-            new Label("POST /api/pausemenu/score", "anyone", "/api/pausemenu/** is permitAll; only DELETE is Admin"),
+            new Label("POST /api/pausemenu/score", "signed_in", "POST on the six score-saving paths is authenticated; the rest of /api/pausemenu/** is permitAll"),
             new Label("GET /api/pausemenu/score/all", "anyone", "/api/pausemenu/** is permitAll"),
             new Label("GET /api/leaderboard", "anyone", "/api/leaderboard/** is permitAll"),
             new Label("GET /api/grades/read-gist/{id}", "anyone", "GET read-gist is permitAll, though POST create-gist is not"),
-            new Label("POST /api/assignment-submissions/upload", "anyone", "permitAll"),
+            new Label("POST /api/assignment-submissions/upload", "signed_in", "authenticated"),
             new Label("POST /api/cs-pathway/setup-report/{pairingCode}", "anyone", "setup-report/* is permitAll: one segment"),
             new Label("POST /api/toolchain/pair", "anyone", "permitAll"),
             new Label("GET /api/toolchain/sessions/{sessionId}/next", "anyone", "permitAll for sessions/*/next"),
@@ -113,7 +113,6 @@ final class SampleLabels {
             new Label("GET /api/person/capstones", MENTOR, "Mentor only: not Admin, not Teacher"),
             new Label("PUT /api/person/capstones/choice", MENTOR, "listed before PUT /api/person/**, which is Admin"),
             new Label("DELETE /api/person/capstones/choices", MENTOR, "listed before DELETE /api/person/**, which is Admin"),
-            new Label("POST /api/calls/webhook", "roles:ROLE_CALLS_WEBHOOK", "hasAuthority: only LiveKit's signature signs a request in with that role"),
             new Label("POST /api/calls", ALL4, "no rule names it: the default, which keeps Mentors out"),
             new Label("GET /api/calls/live", ALL4, "default"));
 

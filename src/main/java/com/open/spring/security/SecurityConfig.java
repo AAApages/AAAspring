@@ -3,7 +3,6 @@ package com.open.spring.security;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -20,9 +19,6 @@ import org.springframework.security.web.util.matcher.RegexRequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
-
-import com.open.spring.mvc.calls.CallsProperties;
-import com.open.spring.mvc.calls.LiveKitWebhookAuthenticationFilter;
 
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -71,10 +67,6 @@ public class SecurityConfig {
 
     @Autowired
     private RateLimitFilter rateLimitFilter;
-
-    // A provider, so this config also starts where there are no calls beans (test slices, the RBAC probe).
-    @Autowired
-    private ObjectProvider<CallsProperties> callsProperties;
 
     @Bean
     @Order(1)
@@ -140,7 +132,14 @@ public class SecurityConfig {
                         // ========== API ENDPOINTS (REQUIRE AT LEAST USER) ==========
                         // Previously public endpoints now require authenticated roles
                         .requestMatchers("/api/jokes/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
-                        // Pause Menu APIs should be public, except deleting a score
+                        // Pause Menu: reading is public; saving a score needs a signed-in account; deleting is Admin only
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/pausemenu/score", "/api/pausemenu/score/",
+                                "/api/pausemenu/score/save", "/api/pausemenu/score/save/",
+                                "/api/pausemenu/score/start", "/api/pausemenu/score/start/",
+                                "/api/pausemenu/score/progress", "/api/pausemenu/score/progress/",
+                                "/api/pausemenu/score/complete", "/api/pausemenu/score/complete/",
+                                "/api/pausemenu/score/api/gamer/score", "/api/pausemenu/score/api/gamer/score/").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/pausemenu/**").hasAuthority("ROLE_ADMIN")
                         .requestMatchers("/api/pausemenu/**").permitAll()
                         // Leaderboard should be public - displays scores without authentication
@@ -219,8 +218,8 @@ public class SecurityConfig {
                         // ========== ASSIGNMENT SUBMISSION ==========
                         // Submission authors must be authenticated before their personal AI keys can be used.
                         .requestMatchers(HttpMethod.POST, "/api/submissions/**").authenticated()
-                        // Assignment file uploads - public (student identity passed in multipart fields)
-                        .requestMatchers(HttpMethod.POST, "/api/assignment-submissions/upload").permitAll()
+                        // Assignment file uploads need a signed-in account; the handler also checks it is the student's own
+                        .requestMatchers(HttpMethod.POST, "/api/assignment-submissions/upload").authenticated()
                         // ==========================================
 
                         // ========== CS PATHWAY SETUP REPORT ==========
@@ -255,13 +254,6 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/ui-builder/published", "/api/ui-builder/published/*").permitAll()
                         // ================================================
 
-                        // ========== VIDEO CALL WEBHOOK ==========
-                        // LiveKit's server reports who joined and left a call. It has no account, so
-                        // LiveKitWebhookAuthenticationFilter gives a request that carries LiveKit's signature
-                        // this role, which no account holds. CallWebhookController checks the signature again.
-                        .requestMatchers(HttpMethod.POST, "/api/calls/webhook").hasAuthority("ROLE_CALLS_WEBHOOK")
-                        // ========================================
-
                         // ========== DEFAULT: ALL OTHER API ENDPOINTS ==========
                         // Secure by default - any endpoint not explicitly listed above requires authentication
                         .requestMatchers("/api/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
@@ -281,9 +273,6 @@ public class SecurityConfig {
 
                 // Session related configuration
                 .addFilterBefore(jwtRequestFilter, UsernamePasswordAuthenticationFilter.class)
-                // LiveKit's webhook signs in by its signature, before the JWT filter, which signs in only
-                // a request nothing has signed in yet
-                .addFilterBefore(new LiveKitWebhookAuthenticationFilter(callsProperties), JwtRequestFilter.class)
                 // Rate limit after the JWT filter so logged-in users are limited per user, not per IP
                 .addFilterAfter(rateLimitFilter, JwtRequestFilter.class);
 
@@ -307,7 +296,6 @@ public class SecurityConfig {
         policy.put("GET /api/face/faces", "ROLE_TEACHER|ROLE_ADMIN");
         policy.put("POST /api/face/register", "ROLE_USER|ROLE_STUDENT|ROLE_TEACHER|ROLE_ADMIN");
         policy.put("/api/face/**", "ROLE_TEACHER|ROLE_ADMIN");
-        policy.put("POST /api/assignment-submissions/upload", "permitAll");
         policy.put("POST /api/assignments/auto-create", "ROLE_USER|ROLE_ADMIN|ROLE_TEACHER|ROLE_STUDENT|ROLE_ASSIGNMENT_SYNC");
         policy.put("/api/gist-connection", "authenticated");
         policy.put("/api/ai-connections", "authenticated");
@@ -327,7 +315,6 @@ public class SecurityConfig {
         policy.put("/api/imports/**", "ROLE_ADMIN");
         policy.put("GET /api/ui-builder/published", "permitAll");
         policy.put("GET /api/ui-builder/published/*", "permitAll");
-        policy.put("POST /api/calls/webhook", "ROLE_CALLS_WEBHOOK");
         policy.put("/api/**", "ROLE_USER|ROLE_ADMIN|ROLE_TEACHER|ROLE_STUDENT");
         return Map.copyOf(policy);
     }

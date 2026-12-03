@@ -182,6 +182,7 @@ public class ModelInit {
                     String createDirectMessageReadState = buildDirectMessageReadStateTableSql(conn);
                     st.execute(createDirectMessageReadState);
                     System.out.println("Ensured 'direct_message_read_state' table exists");
+                    addDirectMessageReadStateColumns(st);
 
                     String createScrapedResult = buildScrapedResultTableSql(conn);
                     st.execute(createScrapedResult);
@@ -496,6 +497,24 @@ public class ModelInit {
                 + ");";
     }
 
+    /**
+     * Adds last_read_at to a read-state table made before that column existed. CREATE TABLE IF NOT
+     * EXISTS leaves such a table alone and ddl-auto is none, so without this every query on the
+     * table fails with "no such column". A column that is already there is the normal case.
+     */
+    static void addDirectMessageReadStateColumns(Statement statement) {
+        try {
+            statement.execute("ALTER TABLE direct_message_read_state ADD COLUMN last_read_at TIMESTAMP NULL;");
+            System.out.println("Added 'last_read_at' column to 'direct_message_read_state' table");
+        } catch (SQLException e) {
+            String reason = String.valueOf(e.getMessage()).toLowerCase();
+            if (!reason.contains("duplicate column")) {
+                // Anything else means the column is still missing: say so, but let startup go on.
+                System.err.println("Could not add 'last_read_at' to 'direct_message_read_state': " + e.getMessage());
+            }
+        }
+    }
+
     private String buildDirectMessageReadStateTableSql(Connection connection) throws SQLException {
         String idColumn = isMySqlDatabase(connection)
             ? quoteIdentifier(connection, "id") + " BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY"
@@ -506,6 +525,7 @@ public class ModelInit {
                 + quoteIdentifier(connection, "conversation_id") + " BIGINT,"
                 + quoteIdentifier(connection, "person_id") + " BIGINT,"
                 + quoteIdentifier(connection, "last_read_message_id") + " BIGINT,"
+                + quoteIdentifier(connection, "last_read_at") + " TIMESTAMP NULL,"
                 + "UNIQUE (" + quoteIdentifier(connection, "conversation_id") + ","
                         + quoteIdentifier(connection, "person_id") + ")"
                 + ");";

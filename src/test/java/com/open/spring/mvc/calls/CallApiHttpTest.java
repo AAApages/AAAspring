@@ -237,37 +237,40 @@ class CallApiHttpTest {
     }
 
     private static CallParticipant connected(String uid, String... roles) {
-        return new CallParticipant(CallIdentity.of(uid, CallTestStore.LIVEKIT_SECRET), uid, java.util.Set.of(roles));
+        return new CallParticipant(CallTestStore.identityOf(uid), uid, java.util.Set.of(roles));
     }
 
     @Test
-    void memberGetsAToken() throws Exception {
+    void memberGetsAPassForTheRoomsGroupOnGalene() throws Exception {
         int id = openGroupRoom();
+        String room = store.room(id).getRoomName();
 
         String response = askForToken(id, ada)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.url").value(CallTestStore.LIVEKIT_URL))
-                .andExpect(jsonPath("$.expiresIn").value(600))
+                .andExpect(jsonPath("$.url").value("wss://galene.example.test/ws"))
+                .andExpect(jsonPath("$.group").value("ocs/" + room))
+                .andExpect(jsonPath("$.expiresIn").value(60))
                 .andExpect(jsonPath("$.canModerate").value(false))
                 .andReturn().getResponse().getContentAsString();
 
         io.jsonwebtoken.Claims claims = io.jsonwebtoken.Jwts.parser()
                 .verifyWith(io.jsonwebtoken.security.Keys.hmacShaKeyFor(
-                        CallTestStore.LIVEKIT_SECRET.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                        java.util.Base64.getUrlDecoder().decode(CallTestStore.GALENE_KEY)))
                 .build().parseSignedClaims(json.readTree(response).get("token").asText()).getPayload();
-        assertEquals("YcP_m_Mq4hQs7ZwUlJgNpI", claims.getSubject()); // ada's identity (CallIdentityTest)
-        assertEquals("ada", claims.get("name"));
-        assertEquals(store.room(id).getRoomName(), ((java.util.Map<?, ?>) claims.get("video")).get("room"));
-        // Every role the rules name, the minor role too, so LiveKit's webhooks tell Spring who is a minor.
-        assertEquals("{\"roles\":[\"ROLE_STUDENT\"]}", claims.get("metadata"));
-        assertEquals("ada", store.presence.uidOf("YcP_m_Mq4hQs7ZwUlJgNpI"));
+        String identity = CallTestStore.identityOf("ada");
+        assertEquals(identity, claims.getSubject());
+        assertEquals(java.util.Set.of("https://galene.example.test/group/ocs/" + room + "/"), claims.getAudience());
+        assertEquals(java.util.List.of("present"), claims.get("permissions"));
+        // Spring was in the room before it read who is there, and remembers whose pass this is.
+        org.mockito.Mockito.verify(store.galene).ready(room);
+        assertEquals(new CallParticipant(identity, "ada", java.util.Set.of("ROLE_STUDENT")), store.presence.holderOf(identity));
     }
 
     @Test
     void theRoomCountsWhoIsConnected() throws Exception {
         int id = openGroupRoom();
-        store.presence.joined(store.room(id).getRoomName(), "PA_ada", connected("ada", "ROLE_USER", "ROLE_STUDENT"));
-        store.presence.joined(store.room(id).getRoomName(), "PA_ada2", connected("ada", "ROLE_USER", "ROLE_STUDENT"));
+        store.presence.joined(store.room(id).getRoomName(), "c-ada", connected("ada", "ROLE_STUDENT"));
+        store.presence.joined(store.room(id).getRoomName(), "c-ada2", connected("ada", "ROLE_STUDENT"));
 
         mvc.perform(fromPages(get("/api/calls/" + id)).principal(ada))
                 .andExpect(status().isOk())
@@ -287,20 +290,20 @@ class CallApiHttpTest {
     void mentorWaitsForATeacher() throws Exception {
         int id = openGroupRoom();
         String room = store.room(id).getRoomName();
-        store.presence.joined(room, "PA_ada", connected("ada", "ROLE_USER", "ROLE_STUDENT"));
+        store.presence.joined(room, "c-ada", connected("ada", "ROLE_STUDENT"));
 
         askForToken(id, mentor)
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.reason").value("WAITING_FOR_SUPERVISOR"));
 
-        store.presence.joined(room, "PA_mort", connected("mort", "ROLE_USER", "ROLE_TEACHER"));
+        store.presence.joined(room, "c-mort", connected("mort", "ROLE_TEACHER"));
         askForToken(id, mentor).andExpect(status().isOk());
     }
 
     @Test
     void aRemovedPersonGetsNoNewToken() throws Exception {
         int id = openGroupRoom();
-        store.presence.markRemoved(store.room(id).getRoomName(), CallIdentity.of("ada", CallTestStore.LIVEKIT_SECRET));
+        store.presence.markRemoved(store.room(id).getRoomName(), CallTestStore.identityOf("ada"));
 
         askForToken(id, ada)
                 .andExpect(status().isForbidden())
@@ -317,14 +320,26 @@ class CallApiHttpTest {
     }
 
     @Test
-    void unconfiguredLiveKitIs503() throws Exception {
+    void unconfiguredGaleneIs503() throws Exception {
         int id = openGroupRoom();
-        store.properties.getLivekit().setUrl("");
+        store.properties.getGalene().setUrl("");
 
         askForToken(id, ada)
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(header().string("Retry-After", "30"))
                 .andExpect(jsonPath("$.reason").value("MEDIA_UNAVAILABLE"));
+    }
+
+    @Test
+    void galeneNotAnsweringIs503AndNoPass() throws Exception {
+        int id = openGroupRoom();
+        org.mockito.Mockito.doThrow(new CallException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                "MEDIA_UNAVAILABLE")).when(store.galene).ready(store.room(id).getRoomName());
+
+        askForToken(id, ada)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.reason").value("MEDIA_UNAVAILABLE"));
+        org.junit.jupiter.api.Assertions.assertNull(store.presence.holderOf(CallTestStore.identityOf("ada")));
     }
 
     @Test

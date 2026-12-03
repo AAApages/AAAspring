@@ -10,12 +10,13 @@ import org.junit.jupiter.api.Test;
 /** Expected identities were worked out separately with Python's hmac module. */
 class CallIdentityTest {
 
-    private static final String SECRET = "test-livekit-secret-0123456789abcdef";
+    // calls.galene.key as it sits in groups/ocs.json: the base64url of the bytes 0..31.
+    private static final String SECRET = GaleneTokensTest.KEY;
 
     @Test
     void identityIsTheHmacOfTheUid() {
-        assertEquals("YcP_m_Mq4hQs7ZwUlJgNpI", CallIdentity.of("ada", SECRET));
-        assertEquals("m-R6MldfagWEzEPOTp9Eex", CallIdentity.of("niko", SECRET));
+        assertEquals("FXiE_hoDT9yJl72OdVXNKW", CallIdentity.of("ada", SECRET));
+        assertEquals("6ke92si9M2sdwBVQwlWWEp", CallIdentity.of("niko", SECRET));
     }
 
     @Test
@@ -38,6 +39,7 @@ class CallIdentityTest {
 
     @Test
     void anotherSecretGivesAnotherIdentity() {
-        assertEquals("NlCZ6slbA9JEDjt6VbRYHk", CallIdentity.of("ada", "another-livekit-secret-0123456789ab"));
+        // The base64url of the bytes 32..63.
+        assertEquals("0-7QRu9C7PfwSWn_U0dekb", CallIdentity.of("ada", "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"));
     }
 }

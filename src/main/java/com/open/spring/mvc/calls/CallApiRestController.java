@@ -32,11 +32,11 @@ public class CallApiRestController {
     public record OpenRequest(String contextType, String contextKey, String purpose) {}
 
     /**
-     * A room as the call page sees it, with how many people are connected; its LiveKit name and
-     * who opened it stay in Spring.
+     * A room as the call page sees it, with how many people are connected and whether a moderator
+     * paused the person asking; its name on Galène and who opened it stay in Spring.
      */
     public record CallView(Long id, String state, String title, String contextType, String contextKey, String purpose,
-            int participantCount) {
+            int participantCount, boolean paused) {
     }
 
     private final CallsProperties properties;
@@ -61,9 +61,10 @@ public class CallApiRestController {
         this.people = people;
     }
 
-    private CallView view(CallRoomEntity room) {
+    private CallView view(CallRoomEntity room, Person person) {
         return new CallView(room.getId(), room.getState().name(), room.getTitle(), room.getContextType().name(),
-                room.getContextKey(), room.getPurpose(), presence.present(room.getRoomName()).size());
+                room.getContextKey(), room.getPurpose(), presence.present(room.getRoomName()).size(),
+                tokens.isPaused(person, room));
     }
 
     /**
@@ -75,20 +76,23 @@ public class CallApiRestController {
         Person person = signedIn(authentication, request);
         CallContextType type = CallContextType.from(body.contextType());
         try {
-            return view(rooms.openFor(person, type, body.contextKey(), body.purpose()));
+            return view(rooms.openFor(person, type, body.contextKey(), body.purpose()), person);
         } catch (DataAccessException lostRace) {
             // Someone else opened this context's first room at the same moment and the unique key
             // refused this one (SQLite reports it as a JpaSystemException, MySQL as a
             // DataIntegrityViolationException). Theirs is saved, so open it; a real failure fails again.
-            return view(rooms.openFor(person, type, body.contextKey(), body.purpose()));
+            return view(rooms.openFor(person, type, body.contextKey(), body.purpose()), person);
         }
     }
 
-    /** GET /api/calls/{id} - 200 for someone who may join the room, 403 NOT_A_MEMBER, 404 CALL_NOT_FOUND. */
+    /**
+     * GET /api/calls/{id} - 200 for someone who may join the room, 403 NOT_A_MEMBER, 404 CALL_NOT_FOUND.
+     * A page waiting in the lobby asks this to learn when the count changes or its pause ends.
+     */
     @GetMapping("/{id:\\d+}")
     public CallView get(@PathVariable long id, Authentication authentication, HttpServletRequest request) {
         Person person = signedIn(authentication, request);
-        return view(rooms.find(person, id));
+        return view(rooms.find(person, id), person);
     }
 
     /**
@@ -101,7 +105,10 @@ public class CallApiRestController {
         return live.liveFor(signedIn(authentication, request), course);
     }
 
-    /** POST /api/calls/{id}/participants/{identity}/pause - a moderator cuts someone off: 204, or 404 PARTICIPANT_NOT_FOUND. */
+    /**
+     * POST /api/calls/{id}/participants/{identity}/pause - a moderator sends someone to the lobby until
+     * resumed: 204, 404 PARTICIPANT_NOT_FOUND, or 503 MEDIA_UNAVAILABLE.
+     */
     @PostMapping("/{id:\\d+}/participants/{identity:[A-Za-z0-9_-]{1,64}}/pause")
     public ResponseEntity<Void> pause(@PathVariable long id, @PathVariable String identity,
             Authentication authentication, HttpServletRequest request) {
@@ -109,7 +116,7 @@ public class CallApiRestController {
         return ResponseEntity.noContent().build();
     }
 
-    /** POST .../resume - 204, or 409 WAITING_FOR_SUPERVISOR while the safety rules keep them paused. */
+    /** POST .../resume - 204, 404 PARTICIPANT_NOT_FOUND, or 409 WAITING_FOR_SUPERVISOR while the safety rules keep them waiting. */
     @PostMapping("/{id:\\d+}/participants/{identity:[A-Za-z0-9_-]{1,64}}/resume")
     public ResponseEntity<Void> resume(@PathVariable long id, @PathVariable String identity,
             Authentication authentication, HttpServletRequest request) {
@@ -117,7 +124,7 @@ public class CallApiRestController {
         return ResponseEntity.noContent().build();
     }
 
-    /** POST .../remove - 204; the person gets no new token for this call. */
+    /** POST .../remove - 204, or 503 MEDIA_UNAVAILABLE; either way the person gets no new pass for this call. */
     @PostMapping("/{id:\\d+}/participants/{identity:[A-Za-z0-9_-]{1,64}}/remove")
     public ResponseEntity<Void> remove(@PathVariable long id, @PathVariable String identity,
             Authentication authentication, HttpServletRequest request) {
@@ -125,7 +132,7 @@ public class CallApiRestController {
         return ResponseEntity.noContent().build();
     }
 
-    /** POST /api/calls/{id}/end - a moderator ends the call for everyone: 204. */
+    /** POST /api/calls/{id}/end - a moderator ends the call for everyone: 204, or 503 MEDIA_UNAVAILABLE. */
     @PostMapping("/{id:\\d+}/end")
     public ResponseEntity<Void> end(@PathVariable long id, Authentication authentication, HttpServletRequest request) {
         moderation.end(signedIn(authentication, request), id);
@@ -133,8 +140,9 @@ public class CallApiRestController {
     }
 
     /**
-     * POST /api/calls/{id}/token - a LiveKit join token: 200 {url, token, expiresIn, canModerate}, 403
-     * WAITING_FOR_SUPERVISOR / WAITING_FOR_SECOND_ADULT / REMOVED / NOT_A_MEMBER, or 503 MEDIA_UNAVAILABLE.
+     * POST /api/calls/{id}/token - a pass into the room on Galène: 200 {url, group, token, expiresIn,
+     * canModerate}, 403 WAITING_FOR_SUPERVISOR / WAITING_FOR_SECOND_ADULT / PAUSED / REMOVED /
+     * NOT_A_MEMBER, or 503 MEDIA_UNAVAILABLE.
      */
     @PostMapping("/{id:\\d+}/token")
     public CallTokenService.JoinToken token(@PathVariable long id, Authentication authentication,

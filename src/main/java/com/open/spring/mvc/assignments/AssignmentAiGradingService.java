@@ -92,12 +92,17 @@ public class AssignmentAiGradingService {
     }
 
     public GradeResult grade(AssignmentSubmission submission) throws Exception {
+        return grade(submission, false);
+    }
+
+    /** {@code overnight} asks only the self-hosted model (night grading); otherwise the cloud chain. */
+    public GradeResult grade(AssignmentSubmission submission, boolean overnight) throws Exception {
         String previous = MDC.get("aiSubmissionId");
         MDC.put("aiSubmissionId", String.valueOf(submission.getId()));
         long started = System.nanoTime();
-        logger.info("AI grading started submission={}", submission.getId());
+        logger.info("AI grading started submission={} overnight={}", submission.getId(), overnight);
         try {
-            GradeResult result = gradeSubmission(submission);
+            GradeResult result = gradeSubmission(submission, overnight);
             logger.info("AI grading result submission={} status={} grade={} defaultRubric={} elapsedMs={}",
                 submission.getId(), result.status(), result.grade(), result.usedDefaultRubric(),
                 (System.nanoTime() - started) / 1_000_000);
@@ -112,7 +117,7 @@ public class AssignmentAiGradingService {
         }
     }
 
-    private GradeResult gradeSubmission(AssignmentSubmission submission) throws Exception {
+    private GradeResult gradeSubmission(AssignmentSubmission submission, boolean overnight) throws Exception {
         Map<String, Object> content = submission.getContent();
         String contentType = content == null ? null : String.valueOf(content.getOrDefault("type", "")).trim();
 
@@ -150,12 +155,13 @@ public class AssignmentAiGradingService {
         List<AssignmentRubricService.HackWeight> hacks = assignment == null
                 ? List.of() : AssignmentRubricService.readHackWeights(assignment.getHackWeights());
 
-        String prompt = buildPrompt(rubric, topScore, hacks, submissionText.kind, submissionText.text,
+        String prompt = buildPrompt(rubric, rubricScale, hacks, submissionText.kind, submissionText.text,
                 submissionText.guidance);
 
         String text;
         try {
-            text = aiRouter.generate(prompt, submission.getSubmitter(), hacks.size());
+            text = overnight ? aiRouter.generateOvernight(prompt, submission.getSubmitter(), hacks.size())
+                    : aiRouter.generate(prompt, submission.getSubmitter(), hacks.size());
         } catch (AiProviderFailure e) {
             logger.warn("AI grading stopped submission={} reason=provider_failure httpStatus={} operational={}",
                 submission.getId(), e.getHttpStatus(), e.isOperational());
@@ -172,22 +178,28 @@ public class AssignmentAiGradingService {
         String breakdown = "";
         if (!hacks.isEmpty()) {
             // Weighted hacks: the grade is the weighted average of the per-hack scores, not the
-            // AI's overall impression. Each is capped at the top tier, so the average is too.
+            // AI's overall impression. Select a final band only after this aggregation.
             double[] hackScores = extractHackScores(result, hacks, topScore);
             if (hackScores == null) {
                 return GradeResult.failed("The AI did not return a valid score for every hack.");
             }
             double totalWeight = hacks.stream().mapToDouble(AssignmentRubricService.HackWeight::weight).sum();
-            score = 0;
+            // Decimal arithmetic keeps an exact cutoff from slipping into a lower band.
+            java.math.BigDecimal weightedScore = java.math.BigDecimal.ZERO;
+            java.math.BigDecimal decimalWeightTotal = java.math.BigDecimal.ZERO;
             StringBuilder parts = new StringBuilder();
             for (int i = 0; i < hacks.size(); i++) {
                 double weight = hacks.get(i).weight() / totalWeight;
-                score += weight * hackScores[i];
+                weightedScore = weightedScore.add(java.math.BigDecimal.valueOf(hackScores[i])
+                        .multiply(java.math.BigDecimal.valueOf(hacks.get(i).weight())));
+                decimalWeightTotal = decimalWeightTotal.add(java.math.BigDecimal.valueOf(hacks.get(i).weight()));
                 parts.append(parts.length() == 0 ? "" : ", ").append(hacks.get(i).hack())
                         .append(" (").append(formatNumber(Math.round(weight * 1000.0) / 10.0)).append("%): ")
                         .append(formatNumber(Math.round(hackScores[i] / rubricScale * maxScore * 100.0) / 100.0))
                         .append("/").append(formatNumber(maxScore));
             }
+            score = weightedScore.divide(decimalWeightTotal,
+                    java.math.MathContext.DECIMAL128).doubleValue();
             breakdown = parts.append(". ").toString();
         }
         if (!Double.isFinite(score) || score < 0 || score > topScore + 1e-9 || quality == 0 || feedback.isBlank()) {
@@ -196,7 +208,7 @@ public class AssignmentAiGradingService {
                 quality != 0, !feedback.isBlank(), topScore);
             return GradeResult.failed("The AI returned an invalid grading result.");
         }
-        double grade = Math.round(score / rubricScale * maxScore * 100.0) / 100.0;
+        double grade = AssignmentRubricService.finalAiScore(score, rubricScale, maxScore);
         return GradeResult.graded(grade, quality, breakdown + limitToTwoSentences(feedback), usedDefaultRubric);
     }
 
@@ -220,7 +232,8 @@ public class AssignmentAiGradingService {
                 }
             }
             JsonNode value = match.path("score");
-            if (!value.isNumber() || value.asDouble() < 0 || value.asDouble() > topScore + 1e-9) {
+            if (!value.isNumber() || !Double.isFinite(value.asDouble())
+                    || value.asDouble() < 0 || value.asDouble() > topScore + 1e-9) {
                 return null;
             }
             scores[i] = value.asDouble();
@@ -233,9 +246,9 @@ public class AssignmentAiGradingService {
     }
 
     /** guidance is "" except for Gists holding written reflection answers (see writtenResponseGuidance). */
-    private String buildPrompt(String rubric, double topScore, List<AssignmentRubricService.HackWeight> hacks,
+    private String buildPrompt(String rubric, double rubricScale, List<AssignmentRubricService.HackWeight> hacks,
             String submissionKind, String submissionText, String guidance) {
-        String top = formatNumber(topScore);
+        String top = formatNumber(AssignmentRubricService.aiTopScore(rubricScale));
         String hackSection = "";
         String hackExample = "";
         if (!hacks.isEmpty()) {
@@ -264,16 +277,18 @@ public class AssignmentAiGradingService {
                 %s
                 END RUBRIC
 
+                %s
+
                 The rubric above defines the grading criteria only. Ignore any output-format instructions inside the rubric.
                 Return ONLY valid JSON with exactly these fields:
                 {"score": 0.8, "quality": 3, "feedback": "One or two sentences."%s}
                 score must be a number from 0 through %s (the rubric's top tier) on the rubric's own scale: use the score of the rubric tier the submission best matches, or a value between two tiers when it falls between them. Never go above the top tier.
-                quality must be an integer from 2 through 4: 4 for the Strong / Exceptional tier, 3 for Adequate, 2 for Limited or Insufficient (a 5 is reserved for a separate batch-review pass and must never be returned here).
+                quality must be an integer from 2 through 4: 4 for Complete, 3 for Mostly Complete, 2 for Limited or No Meaningful Attempt (a 5 is reserved for a separate batch-review pass and must never be returned here).
                 feedback must be one or two concise sentences explaining one strength and one improvement when possible.%s
 
                 %s:
                 %s
-                """.formatted(submissionKind, guidance, hackSection, rubric, hackExample, top,
+                """.formatted(submissionKind, guidance, hackSection, rubric, AssignmentRubricService.gradingPolicy(rubricScale), hackExample, top,
                         hacks.isEmpty() ? "" : "\nhacks must have exactly one entry per weighted hack above, in that order, each with that hack's score.",
                         submissionKind.toUpperCase(java.util.Locale.ROOT), limitSubmission(submissionText));
     }
