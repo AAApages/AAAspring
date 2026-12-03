@@ -17,8 +17,8 @@ import lombok.Setter;
 
 /**
  * The call room of one group, DM conversation or course: made the first time someone opens it and
- * reused for every call after (context_type and context_key are unique together). roomName is the
- * LiveKit room's name, a random UUID, so it tells LiveKit nothing about who is in it.
+ * reused for every call after (context_type and context_key are unique together). roomName names
+ * its group on Galène, a random UUID, so it tells Galène nothing about who is in it.
  *
  * The table comes from CallRoomTableInitializer (ddl-auto=none). It already has the columns later
  * call features fill in (startedAt, endedAt), since CREATE TABLE IF NOT EXISTS can't add one later.

@@ -1,79 +1,83 @@
 package com.open.spring.mvc.calls;
 
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.open.spring.mvc.person.Person;
 
 /**
- * Join tokens for a call: who may join comes from CallRoomService, the safety rules from
- * CallPolicy with who is connected now (CallPresence), and the token from LiveKitTokens.
+ * Passes into a call's room on Galène: who may join comes from CallRoomService, the safety rules
+ * from CallPolicy with who is connected now (CallPresence), and the pass from GaleneTokens. Spring
+ * joins the room first (GaleneModerators.ready), so the rules read who is really there.
  */
 @Service
 public class CallTokenService {
 
-    private static final ObjectMapper JSON = new ObjectMapper();
-
-    /** POST /api/calls/{id}/token's answer: where to connect, the token, and how long it lasts. */
-    public record JoinToken(String url, String token, int expiresIn, boolean canModerate) {}
+    /**
+     * POST /api/calls/{id}/token's answer: Galène's WebSocket, the room's group name there, the
+     * pass, how long it lasts, and whether this person may moderate.
+     */
+    public record JoinToken(String url, String group, String token, int expiresIn, boolean canModerate) {}
 
     private final CallRoomService rooms;
     private final CallPresence presence;
     private final CallSupervisor supervisor;
+    private final GaleneModerators moderators;
     private final CallsProperties properties;
     private final CallPolicySettings policy;
 
     public CallTokenService(CallRoomService rooms, CallPresence presence, CallSupervisor supervisor,
-            CallsProperties properties, CallPolicySettings policy) {
+            GaleneModerators moderators, CallsProperties properties, CallPolicySettings policy) {
         this.rooms = rooms;
         this.presence = presence;
         this.supervisor = supervisor;
+        this.moderators = moderators;
         this.properties = properties;
         this.policy = policy;
     }
 
-    /** A join token, or 403 with why the person waits, or 503 MEDIA_UNAVAILABLE while LiveKit isn't set up. */
+    /**
+     * A pass, or 403 with why the person waits (PAUSED while a moderator holds them), or 503
+     * MEDIA_UNAVAILABLE while Galène isn't set up or doesn't answer.
+     */
     public JoinToken tokenFor(Person person, long callId) {
         CallRoomEntity room = rooms.find(person, callId);
-        CallsProperties.LiveKit liveKit = properties.getLivekit();
-        if (!liveKit.isConfigured()) {
+        CallsProperties.Galene galene = properties.getGalene();
+        if (!galene.isConfigured()) {
             throw new CallException(HttpStatus.SERVICE_UNAVAILABLE, "MEDIA_UNAVAILABLE");
         }
-        List<String> roles = person.getRoles() == null ? List.of() : person.getRoles();
-        CallParticipant joining = new CallParticipant(
-                CallIdentity.of(person.getUid(), liveKit.getApiSecret()), person.getUid(), Set.copyOf(roles));
-        CallDecision decision = CallPolicy.decide(policy, presence.present(room.getRoomName()), joining,
-                presence.removed(room.getRoomName()));
+        String roomName = room.getRoomName();
+        CallParticipant joining = participant(person);
+        if (supervisor.isHeld(roomName, joining.identity())) {
+            throw new CallException(HttpStatus.FORBIDDEN, CallConnectionService.PAUSED);
+        }
+        moderators.ready(roomName);
+        CallDecision decision = CallPolicy.decide(policy, presence.present(roomName), joining,
+                presence.removed(roomName));
         if (decision.outcome() != CallDecision.Outcome.ALLOW) {
             throw new CallException(HttpStatus.FORBIDDEN, decision.reason());
         }
-        // Someone a moderator paused stays paused when they come back with a new token.
-        CallGrants grants = supervisor.isHeld(room.getRoomName(), joining.identity()) ? CallGrants.PAUSED : decision.grants();
-        String token = LiveKitTokens.join(properties, joining.identity(), person.getName(), room.getRoomName(),
-                grants, metadata(roles));
-        presence.rememberToken(joining.identity(), person.getUid());
-        return new JoinToken(liveKit.getUrl(), token, properties.getTokenTtlSeconds(),
+        presence.rememberPass(joining);
+        String token = GaleneTokens.join(properties, joining.identity(), roomName);
+        return new JoinToken(galene.endpoint(), galene.groupOf(roomName), token, properties.getTokenTtlSeconds(),
                 CallPolicy.canModerate(policy, joining));
     }
 
-    // The roles the call rules name, minor roles included: LiveKit's webhooks hand this back, and
-    // it is how Spring knows who is a minor in a call. The page turns them into labels.
-    private String metadata(List<String> roles) {
-        Set<String> named = new LinkedHashSet<>(policy.getSupervisorRoles());
-        named.addAll(policy.getSupervisedRoles());
-        named.addAll(policy.getMinorRoles());
-        named.addAll(policy.getModeratorRoles());
-        try {
-            return JSON.writeValueAsString(Map.of("roles", roles.stream().filter(named::contains).toList()));
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Could not write a call token's metadata", e);
+    /** Whether a moderator paused this person in this room; the page asks while it waits in the lobby. */
+    public boolean isPaused(Person person, CallRoomEntity room) {
+        if (!properties.getGalene().isConfigured()) {
+            return false;
         }
+        return supervisor.isHeld(room.getRoomName(), participant(person).identity());
+    }
+
+    // The person as the rules see them: their identity in Galène and the roles the rules name.
+    private CallParticipant participant(Person person) {
+        List<String> roles = person.getRoles() == null ? List.of() : person.getRoles();
+        return new CallParticipant(CallIdentity.of(person.getUid(), properties.getGalene().getKey()), person.getUid(),
+                Set.copyOf(CallPolicy.namedRoles(policy, roles)));
     }
 }

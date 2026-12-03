@@ -32,15 +32,15 @@ public class CallAttendanceEntity {
     @Column(nullable = false)
     private Long callRoomId;
 
-    /** Their LiveKit identity, which webhooks name them by. */
+    /** Their identity in Galène (CallIdentity), which Spring's connection to the room hears them by. */
     @Column(length = 32, nullable = false)
     private String identity;
 
-    /** Null when Spring restarted between giving them a token and their join. */
+    /** Their uid, from the pass Spring gave them. */
     @Column(length = 255)
     private String uid;
 
-    /** The role names their token listed, comma-separated. */
+    /** The roles the call rules name (CallPolicy.namedRoles), comma-separated. */
     @Column(length = 255)
     private String roles;
 

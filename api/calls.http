@@ -1,9 +1,9 @@
 ### Calls API Tests
 
 This file exercises the routes under `/api/calls`: opening and reading a
-room, a join token and the live calls list. See docs/calls-architecture.md
-for how they work and what each returns, and docs/calls-deployment.md for
-running a local LiveKit server.
+room, a pass into the room on Galène and the live calls list. See
+docs/calls-architecture.md for how they work and what each returns, and
+docs/calls-deployment.md for running a local Galène server.
 
 Calls are off by default, so set `calls.enabled=true` for the local server
 first; otherwise every request below answers 404 `calls_disabled`.
@@ -67,8 +67,8 @@ Accept: application/json
   "contextKey": "csa"
 }
 
-### 5. A join token for the group's room -> 200 {url, token, expiresIn, canModerate}
-# 503 MEDIA_UNAVAILABLE until LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET are set.
+### 5. A pass for the group's room -> 200 {url, group, token, expiresIn, canModerate}
+# 503 MEDIA_UNAVAILABLE until GALENE_URL and GALENE_KEY are set and Galène answers.
 
 POST {{baseUrl}}/api/calls/{{openCall.response.body.id}}/token
 Origin: {{pageOrigin}}

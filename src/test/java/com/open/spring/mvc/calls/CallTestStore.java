@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -37,11 +38,13 @@ import jakarta.persistence.PersistenceException;
  * The call_room table and the people, groups and DM conversations it points at, as in-memory maps
  * behind Mockito repositories (as UiBuilderTestStore does), so the real CallRoomService and
  * controller run without a database. CallRoomPersistenceTest runs the entity on real SQLite.
+ * Galène is a mock that sends every kick and list it is asked to, or, given a Connector, the real
+ * GaleneModerators over that stand-in server.
  */
 final class CallTestStore {
 
-    static final String LIVEKIT_URL = "wss://rtc.example.test";
-    static final String LIVEKIT_SECRET = "test-livekit-secret-0123456789abcdef";
+    static final String GALENE_URL = "https://galene.example.test";
+    static final String GALENE_KEY = GaleneTokensTest.KEY;
 
     final CallRoomJpaRepository rooms = mock(CallRoomJpaRepository.class);
     final GroupsJpaRepository groups = mock(GroupsJpaRepository.class);
@@ -53,15 +56,16 @@ final class CallTestStore {
     final CallPolicySettings policy = new CallPolicySettings();
     final CallPresence presence = new CallPresence();
     final CallAttendanceJpaRepository attendance = mock(CallAttendanceJpaRepository.class);
-    final LiveKitRooms liveKit = mock(LiveKitRooms.class);
     final ManualCallScheduler scheduler = new ManualCallScheduler();
+    final GaleneModerators galene;
     final SimpMessagingTemplate messaging = mock(SimpMessagingTemplate.class);
     final CallEvents events = new CallEvents(messaging);
     final CallRoomService service;
     final CallSupervisor supervisor;
     final CallTokenService tokens;
     final CallAttendanceService attendanceService;
-    final CallWebhookService webhooks;
+    final CallDirectory directory;
+    final CallConnectionService connections;
     final CallModerationService moderation;
     final CallLiveService live;
     private final List<CallAttendanceEntity> attendanceRows = new ArrayList<>();
@@ -77,13 +81,17 @@ final class CallTestStore {
     private boolean tableMissing;
 
     CallTestStore() {
+        this(null);
+    }
+
+    CallTestStore(GaleneModerators.Connector connector) {
         courses.setClassGroups(List.of("CSA", "CSP"));
         properties.setEnabled(true);
         properties.setAllowedOrigins(List.of("https://pages.opencodingsociety.com", "http://localhost:4500"));
         properties.setPurposes(List.of("meeting", "standup"));
-        properties.getLivekit().setUrl(LIVEKIT_URL);
-        properties.getLivekit().setApiKey("APIkey123");
-        properties.getLivekit().setApiSecret(LIVEKIT_SECRET);
+        properties.getGalene().setUrl(GALENE_URL);
+        properties.getGalene().setKey(GALENE_KEY);
+        properties.setTokenTtlSeconds(60);
         policy.setSupervisorRoles(List.of("ROLE_TEACHER", "ROLE_ADMIN"));
         policy.setMinorRoles(List.of("ROLE_STUDENT"));
         policy.setSupervisedRoles(List.of("ROLE_MENTOR"));
@@ -135,16 +143,33 @@ final class CallTestStore {
                 .filter(row -> row.getCallRoomId().equals(call.getArgument(0)) && row.getLeftAt() == null)
                 .toList());
 
+        if (connector == null) {
+            galene = mock(GaleneModerators.class);
+            when(galene.kick(anyString(), anyString(), anyString())).thenReturn(true);
+            when(galene.kickConnection(anyString(), anyString(), anyString())).thenReturn(true);
+            when(galene.publish(anyString(), any())).thenReturn(true);
+        } else {
+            // The registry reaches the connection service through a method: it is made just below.
+            galene = new GaleneModerators(properties, scheduler, scheduler.clock, this::connectionService, connector,
+                    Duration.ofMillis(50));
+        }
         service = new CallRoomService(rooms, groups, conversations, directMessages, courses, properties, policy);
-        supervisor = new CallSupervisor(presence, policy, liveKit, scheduler, scheduler.clock);
-        tokens = new CallTokenService(service, presence, supervisor, properties, policy);
+        supervisor = new CallSupervisor(presence, policy, galene, scheduler, scheduler.clock);
+        directory = new CallDirectory(presence, supervisor, galene, people, policy);
         attendanceService = new CallAttendanceService(attendance, properties);
-        webhooks = new CallWebhookService(rooms, presence, attendanceService, supervisor, events);
-        moderation = new CallModerationService(service, presence, liveKit, supervisor, properties, policy);
+        connections = new CallConnectionService(rooms, presence, attendanceService, supervisor, directory, galene,
+                events, policy, properties, scheduler);
+        tokens = new CallTokenService(service, presence, supervisor, galene, properties, policy);
+        moderation = new CallModerationService(service, presence, supervisor, directory, galene, connections,
+                properties, policy);
         live = new CallLiveService(rooms, service, presence, groups, policy);
         when(rooms.findByState(any())).thenAnswer(call -> roomRows.values().stream()
                 .filter(room -> room.getState() == call.getArgument(0))
                 .toList());
+    }
+
+    private GaleneEvents connectionService() {
+        return connections;
     }
 
     /** The /api/calls controller over this store, as Spring wires it. */
@@ -157,6 +182,11 @@ final class CallTestStore {
     CallExceptionHandler exceptionHandler() {
         return new CallExceptionHandler(new StaticListableBeanFactory(Map.of("callsProperties", properties))
                 .getBeanProvider(CallsProperties.class));
+    }
+
+    /** This person's identity in Galène, as Spring names them with this store's key. */
+    static String identityOf(String uid) {
+        return CallIdentity.of(uid, GALENE_KEY);
     }
 
     List<CallAttendanceEntity> attendanceRows() {

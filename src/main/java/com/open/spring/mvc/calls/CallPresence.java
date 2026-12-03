@@ -3,9 +3,7 @@ package com.open.spring.mvc.calls;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -14,37 +12,38 @@ import org.springframework.stereotype.Component;
 
 /**
  * Who is connected to each room right now, and who was removed from it, in memory (like
- * GroupChatPresenceService), filled from LiveKit's webhooks. LiveKit reports each connection by its
- * sid: one person can have two (two tabs), and LiveKit may retry or reorder its reports, so a
- * connection that already left can't come back, and people are counted once by identity. It also
- * remembers whose identity is whose from the tokens Spring gave out, since an identity can't be
+ * GroupChatPresenceService), filled from what Spring's connection to each room hears
+ * (CallConnectionService). Galène names each connection (one browser tab) by its client id, and
+ * one person can have two, so people are counted once by identity. It also remembers who each pass
+ * Spring gave out was made for, since Galène names a person only by their identity, which can't be
  * turned back into a uid.
  */
 @Component
 public class CallPresence {
 
-    static final int MAX_ENDED_CONNECTIONS_PER_ROOM = 10_000;
-
     private final Map<String, Map<String, CallParticipant>> connections = new HashMap<>();
-    private final Map<String, Set<String>> leftConnections = new HashMap<>();
     private final Map<String, Set<String>> removedIdentities = new HashMap<>();
-    private final Map<String, String> uidsByIdentity = new HashMap<>();
+    private final Map<String, CallParticipant> passHolders = new HashMap<>();
+    private final Map<String, Long> versions = new HashMap<>(); // goes up with every join and leave, never reset
 
-    /** True when the connection now counts as present; false for a late join of one that already left. */
-    public synchronized boolean joined(String room, String sid, CallParticipant participant) {
-        if (leftConnections.getOrDefault(room, Set.of()).contains(sid)) {
-            return false;
-        }
-        connections.computeIfAbsent(room, key -> new LinkedHashMap<>()).put(sid, participant);
-        return true;
+    public synchronized void joined(String room, String connection, CallParticipant participant) {
+        connections.computeIfAbsent(room, key -> new LinkedHashMap<>()).put(connection, participant);
+        changed(room);
     }
 
-    public synchronized void left(String room, String sid) {
-        markLeft(room, sid);
-        Map<String, CallParticipant> sids = connections.get(room);
-        if (sids != null) {
-            sids.remove(sid);
+    /** True when the connection was counted; false for one Spring sent out on joining, or one already gone. */
+    public synchronized boolean left(String room, String connection) {
+        Map<String, CallParticipant> inRoom = connections.get(room);
+        boolean counted = inRoom != null && inRoom.remove(connection) != null;
+        if (counted) {
+            changed(room);
         }
+        return counted;
+    }
+
+    /** A number that goes up whenever someone joins or leaves the room, to tell later whether anyone did. */
+    public synchronized long version(String room) {
+        return versions.getOrDefault(room, 0L);
     }
 
     /** Everyone connected to the room, once each however many connections they have. */
@@ -55,6 +54,16 @@ public class CallPresence {
         return List.copyOf(byIdentity.values());
     }
 
+    public synchronized boolean isPresent(String room, String identity) {
+        return connections.getOrDefault(room, Map.of()).values().stream()
+                .anyMatch(participant -> participant.identity().equals(identity));
+    }
+
+    /** The room's connections, connection id to person, to compare with Galène's list when Spring catches up. */
+    public synchronized Map<String, CallParticipant> connections(String room) {
+        return Map.copyOf(connections.getOrDefault(room, Map.of()));
+    }
+
     public synchronized void markRemoved(String room, String identity) {
         removedIdentities.computeIfAbsent(room, key -> new HashSet<>()).add(identity);
     }
@@ -63,35 +72,35 @@ public class CallPresence {
         return Set.copyOf(removedIdentities.getOrDefault(room, Set.of()));
     }
 
-    public synchronized void rememberToken(String identity, String uid) {
-        uidsByIdentity.put(identity, uid);
+    /** Spring gave this person a pass: remember whose identity it is and the roles the rules name. */
+    public synchronized void rememberPass(CallParticipant participant) {
+        passHolders.put(participant.identity(), participant);
     }
 
-    /** The uid a token with this identity was made for, or null if Spring restarted since. */
-    public synchronized String uidOf(String identity) {
-        return uidsByIdentity.get(identity);
+    /** Who the latest pass with this identity was made for, or null if Spring restarted since. */
+    public synchronized CallParticipant holderOf(String identity) {
+        return passHolders.get(identity);
     }
 
-    /**
-     * The room finished: its connections and removals end with it. The connections are kept as
-     * ended, so a join LiveKit retries from that call can't bring anyone back.
-     */
+    /** The call ended: its connections and removals end with it. */
     public synchronized void clear(String room) {
-        Map<String, CallParticipant> sids = connections.remove(room);
-        if (sids != null) {
-            sids.keySet().forEach(sid -> markLeft(room, sid));
-        }
+        connections.remove(room);
         removedIdentities.remove(room);
     }
 
-    // LiveKit retries a webhook for minutes, so only recent ended connections need remembering.
-    private void markLeft(String room, String sid) {
-        Set<String> left = leftConnections.computeIfAbsent(room, key -> new LinkedHashSet<>());
-        left.add(sid);
-        if (left.size() > MAX_ENDED_CONNECTIONS_PER_ROOM) {
-            Iterator<String> oldest = left.iterator();
-            oldest.next();
-            oldest.remove();
+    /**
+     * Clears the room as clear does, but only while nobody is in it and nobody has joined or left
+     * since version. It checks and clears in one step, so someone joining just then isn't wiped.
+     */
+    public synchronized boolean clearIfEmptySince(String room, long version) {
+        if (!connections.getOrDefault(room, Map.of()).isEmpty() || version(room) != version) {
+            return false;
         }
+        clear(room);
+        return true;
+    }
+
+    private void changed(String room) {
+        versions.merge(room, 1L, Long::sum);
     }
 }

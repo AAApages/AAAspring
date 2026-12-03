@@ -181,7 +181,7 @@ class CallRoomServiceTest {
     @Test
     void aLiveCallKeepsThePurposeItStartedWith() {
         CallRoomEntity room = service.openFor(ada, GROUP, "12", "standup");
-        room.setState(CallState.LIVE); // set by LiveKit's webhooks in a later change
+        room.setState(CallState.LIVE); // as CallConnectionService sets it when someone joins
 
         assertEquals("standup", service.openFor(ada, GROUP, "12", "meeting").getPurpose());
     }

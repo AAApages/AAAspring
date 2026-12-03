@@ -8,9 +8,9 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * The name a person has inside LiveKit: the first 22 characters of the base64url HMAC-SHA256 of
- * "calls:" + their uid, keyed with the LiveKit API secret. It is the same on every join, so
- * presence and removals follow the person, and LiveKit's logs never hold a uid, name or email.
+ * The name a person has inside Galène (their pass's sub): the first 22 characters of the base64url
+ * HMAC-SHA256 of "calls:" + their uid, keyed with calls.galene.key. It is the same on every join,
+ * so presence and removals follow the person, and Galène never holds a uid, name or email.
  */
 public final class CallIdentity {
 
