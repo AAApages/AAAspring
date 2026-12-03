@@ -14,6 +14,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.UnexpectedRollbackException;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.open.spring.mvc.calls.GaleneModeratorTest.FakeSocket;
@@ -262,6 +263,19 @@ class GaleneModeratorsTest {
         moderators.ready("room-a");
         assertEquals(2, galene.endpoints.size());
         assertEquals(List.of("synced room-a {c1=ident-ada}"), events.heard);
+    }
+
+    @Test
+    void aCatchUpThatRanButCouldNotSaveAttendanceStaysInTheRoom() {
+        galene.people.put("room-a", Map.of("c1", "ident-ada"));
+        // What Spring throws when the catch-up finished but an attendance write it caught marked its
+        // transaction to roll back.
+        events.failSync = new UnexpectedRollbackException("Transaction rolled back because it has been marked as rollback-only");
+
+        moderators.ready("room-a");
+
+        assertFalse(galene.lastSocket().closed, "Spring knows who is in the room, so it stays");
+        assertEquals(1, galene.endpoints.size());
     }
 
     @Test

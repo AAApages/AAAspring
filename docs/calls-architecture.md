@@ -147,8 +147,11 @@ connection (one browser tab) that joins or leaves, by its client id and the pass
 - When Spring catches up after its connection dropped, a connection id Galène now lists under
   someone else counts as one person leaving and another arriving, so the newcomer is checked too.
 - Attendance is a record, not part of the rules: when a row can't be written, Spring logs it and
-  the rules and the room's people still hear about the change. When it can't read the row that says
-  who someone is after a restart, that person is sent out with `REJOIN` to ask for a pass.
+  the rules and the room's people still hear about the change. What else that join saved, such as
+  the room turning `LIVE`, rolls back with it, and the next join saves it. A catch-up whose saving
+  rolls back this way still counts, since Spring knows who is in the room. When it can't read the
+  row that says who someone is after a restart, that person is sent out with `REJOIN` to ask for a
+  pass.
 
 A send-out is Galène's `kick`, whose message is Spring's reason (`REJOIN`, `REMOVED`, `PAUSED`,
 `WAITING_FOR_SUPERVISOR`, `ENDED`); the page reads it to know where to go.

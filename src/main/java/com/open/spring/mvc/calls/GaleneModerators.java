@@ -17,6 +17,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.UnexpectedRollbackException;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -141,6 +142,10 @@ public class GaleneModerators implements GaleneModerator.Listener {
         }
         try {
             events.get().synced(moderator.room(), connections);
+        } catch (UnexpectedRollbackException e) {
+            // The catch-up ran to the end, so Spring knows who is in the room and the rules have it. Only
+            // what it saved is lost: a write it caught (attendance) marked the transaction to roll back.
+            logger.warn("Call room {} caught up with Galène, but what it saved was rolled back: {}", moderator.room(), e.getMessage());
         } catch (RuntimeException e) {
             // Spring doesn't know who is in the room, so it gives out no pass for it. It leaves, so the
             // next pass request connects again and tries again.
