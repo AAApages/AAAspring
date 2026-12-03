@@ -143,6 +143,22 @@ class DirectMessageMentorTest {
         assertEquals(HttpStatus.OK, controller.getReactions(signedIn(student), 16L).getStatusCode());
     }
 
+    /** Typing is part of sending, so a conversation that includes a mentor sends no typing signal. */
+    @Test
+    void typingInAConversationWithAMentorIsRefused() {
+        conversation(17L, student, mentor);
+        assertRefused(controller.typing(signedIn(student), 17L));
+        assertRefused(controller.typing(signedIn(mentor), 17L));
+        verify(service, never()).typing(any(), any());
+    }
+
+    @Test
+    void studentsAndTeachersCanSignalTyping() {
+        conversation(18L, student, teacher);
+        assertEquals(HttpStatus.NO_CONTENT, controller.typing(signedIn(teacher), 18L).getStatusCode());
+        verify(service).typing(any(), any());
+    }
+
     @Test
     void readingAnOldConversationWithAMentorStillWorks() {
         conversation(13L, student, mentor);
