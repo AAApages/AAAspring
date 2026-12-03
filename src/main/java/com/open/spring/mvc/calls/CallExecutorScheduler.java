@@ -14,7 +14,7 @@ import jakarta.annotation.PreDestroy;
 /**
  * CallScheduler on one thread of its own, made the first time a call needs it (so nothing runs
  * while calls are off), apart from Spring's shared scheduler so other @Scheduled jobs never wait
- * on LiveKit.
+ * on a call.
  */
 @Component
 public class CallExecutorScheduler implements CallScheduler {

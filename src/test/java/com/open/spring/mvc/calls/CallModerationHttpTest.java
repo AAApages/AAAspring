@@ -1,9 +1,16 @@
 package com.open.spring.mvc.calls;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doThrow;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -13,7 +20,6 @@ import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
@@ -24,7 +30,10 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import com.open.spring.mvc.person.Person;
 
-/** Moderators (calls.policy.moderator-roles) pausing, removing and ending, through LiveKit's room service. */
+/**
+ * Moderators (calls.policy.moderator-roles) pausing, removing and ending, through Spring's
+ * connection to the room. A pause sends the person out to the lobby, where they wait until resumed.
+ */
 class CallModerationHttpTest {
 
     private static final String ORIGIN = "http://localhost:4500";
@@ -34,6 +43,7 @@ class CallModerationHttpTest {
     private UsernamePasswordAuthenticationToken ada;
     private UsernamePasswordAuthenticationToken teacher;
     private CallRoomEntity room;
+    private String roomName;
     private String adaId;
     private String mentorId;
 
@@ -46,8 +56,9 @@ class CallModerationHttpTest {
         teacher = CallTestStore.login(store.person(4, "mort", "ROLE_USER", "ROLE_TEACHER"));
         store.group(12, "Binary Beasts", adaPerson, mentorPerson);
         room = store.service.openFor(adaPerson, CallContextType.GROUP, "12", null);
-        adaId = CallIdentity.of("ada", CallTestStore.LIVEKIT_SECRET);
-        mentorId = CallIdentity.of("grace", CallTestStore.LIVEKIT_SECRET);
+        roomName = room.getRoomName();
+        adaId = CallTestStore.identityOf("ada");
+        mentorId = CallTestStore.identityOf("grace");
         mvc = MockMvcBuilders.standaloneSetup(store.controller())
                 .setControllerAdvice(store.exceptionHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(Jackson2ObjectMapperBuilder.json().build()))
@@ -59,54 +70,66 @@ class CallModerationHttpTest {
                 .header("Origin", ORIGIN).header("X-Origin", "client").contentType(MediaType.APPLICATION_JSON));
     }
 
-    private void connected(String sid, String identity, String... roles) {
-        store.presence.joined(room.getRoomName(), sid, new CallParticipant(identity, null, Set.of(roles)));
+    private ResultActions view(UsernamePasswordAuthenticationToken who) throws Exception {
+        return mvc.perform(get("/api/calls/" + room.getId()).principal(who)
+                .header("Origin", ORIGIN).header("X-Origin", "client"));
+    }
+
+    private void connected(String connection, String uid, String... roles) {
+        CallParticipant participant = new CallParticipant(CallTestStore.identityOf(uid), uid, Set.of(roles));
+        store.presence.rememberPass(participant);
+        store.presence.joined(roomName, connection, participant);
     }
 
     @Test
-    void moderatorRemovesAndTheTokenIsThenRefused() throws Exception {
-        act(teacher, "/participants/" + adaId + "/remove").andExpect(status().isNoContent());
+    void aPausedPersonIsSentToTheLobbyAndGetsNoPassUntilResumed() throws Exception {
+        connected("c-ada", "ada", "ROLE_STUDENT");
 
-        verify(store.liveKit).removeParticipant(room.getRoomName(), adaId);
+        act(teacher, "/participants/" + adaId + "/pause").andExpect(status().isNoContent());
+
+        verify(store.galene).kick(roomName, adaId, "PAUSED");
+        assertTrue(store.supervisor.isHeld(roomName, adaId));
+        verify(store.galene, atLeastOnce()).publish(eq(roomName), any());
         act(ada, "/token")
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.reason").value("REMOVED"));
+                .andExpect(jsonPath("$.reason").value("PAUSED"));
+        view(ada).andExpect(jsonPath("$.paused").value(true));
+        view(teacher).andExpect(jsonPath("$.paused").value(false));
     }
 
     @Test
-    void nonModeratorCannotRemove() throws Exception {
-        act(ada, "/participants/" + mentorId + "/remove")
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.reason").value("NOT_A_MODERATOR"));
-
-        verify(store.liveKit, never()).removeParticipant(any(), any());
-    }
-
-    @Test
-    void moderatorPausesAndResumes() throws Exception {
-        connected("PA_ada", adaId, "ROLE_STUDENT");
-
+    void aResumedPersonGetsAPassAgain() throws Exception {
+        connected("c-ada", "ada", "ROLE_STUDENT");
         act(teacher, "/participants/" + adaId + "/pause").andExpect(status().isNoContent());
-        verify(store.liveKit).updateParticipant(room.getRoomName(), adaId, CallGrants.PAUSED);
+        store.presence.left(roomName, "c-ada"); // Galène sent her out
 
         act(teacher, "/participants/" + adaId + "/resume").andExpect(status().isNoContent());
-        verify(store.liveKit).updateParticipant(room.getRoomName(), adaId, CallGrants.FULL);
+
+        assertFalse(store.supervisor.isHeld(roomName, adaId));
+        view(ada).andExpect(jsonPath("$.paused").value(false));
+        act(ada, "/token").andExpect(status().isOk());
     }
 
     @Test
-    void aModeratorsPauseCarriesOverToANewToken() throws Exception {
-        connected("PA_ada", adaId, "ROLE_STUDENT");
-        act(teacher, "/participants/" + adaId + "/pause").andExpect(status().isNoContent());
+    void resumingSomeoneNobodyPausedIs404() throws Exception {
+        act(teacher, "/participants/" + adaId + "/resume")
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.reason").value("PARTICIPANT_NOT_FOUND"));
+    }
 
-        String token = act(ada, "/token").andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    @Test
+    void resumingWhileTheRulesWouldKeepThemWaitingIs409() throws Exception {
+        connected("c-ada", "ada", "ROLE_STUDENT");
+        connected("c-m", "grace", "ROLE_STUDENT", "ROLE_MENTOR");
+        act(teacher, "/participants/" + mentorId + "/pause").andExpect(status().isNoContent());
+        store.presence.left(roomName, "c-m");
 
-        String jwt = new com.fasterxml.jackson.databind.ObjectMapper().readTree(token).get("token").asText();
-        java.util.Map<?, ?> video = (java.util.Map<?, ?>) io.jsonwebtoken.Jwts.parser()
-                .verifyWith(io.jsonwebtoken.security.Keys.hmacShaKeyFor(
-                        CallTestStore.LIVEKIT_SECRET.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
-                .build().parseSignedClaims(jwt).getPayload().get("video");
-        org.junit.jupiter.api.Assertions.assertEquals(false, video.get("canPublish"));
-        org.junit.jupiter.api.Assertions.assertEquals(false, video.get("canSubscribe"));
+        act(teacher, "/participants/" + mentorId + "/resume")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.reason").value("WAITING_FOR_SUPERVISOR"));
+
+        // The moderator's pause is over; the rules keep her in the lobby until a teacher is here.
+        assertFalse(store.supervisor.isHeld(roomName, mentorId));
     }
 
     @Test
@@ -115,38 +138,91 @@ class CallModerationHttpTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.reason").value("PARTICIPANT_NOT_FOUND"));
 
-        verify(store.liveKit, never()).updateParticipant(any(), any(), any());
+        verify(store.galene, never()).kick(anyString(), anyString(), anyString());
+        assertFalse(store.supervisor.isHeld(roomName, adaId));
     }
 
     @Test
-    void resumingWhileTheRulesHoldIs409() throws Exception {
-        connected("PA_ada", adaId, "ROLE_STUDENT");
-        connected("PA_m", mentorId, "ROLE_STUDENT", "ROLE_MENTOR");
-        act(teacher, "/participants/" + mentorId + "/pause").andExpect(status().isNoContent());
+    void aPauseSpringCouldNotSendIs503AndHoldsNobody() throws Exception {
+        connected("c-ada", "ada", "ROLE_STUDENT");
+        when(store.galene.kick(roomName, adaId, "PAUSED")).thenReturn(false);
 
-        act(teacher, "/participants/" + mentorId + "/resume")
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.reason").value("WAITING_FOR_SUPERVISOR"));
+        act(teacher, "/participants/" + adaId + "/pause")
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Retry-After", "30"))
+                .andExpect(jsonPath("$.reason").value("MEDIA_UNAVAILABLE"));
 
-        verify(store.liveKit, never()).updateParticipant(room.getRoomName(), mentorId, CallGrants.FULL);
+        assertFalse(store.supervisor.isHeld(roomName, adaId));
     }
 
     @Test
-    void endDeletesTheRoom() throws Exception {
-        act(teacher, "/end").andExpect(status().isNoContent());
+    void moderatorRemovesAndTheTokenIsThenRefused() throws Exception {
+        connected("c-ada", "ada", "ROLE_STUDENT");
 
-        verify(store.liveKit).deleteRoom(room.getRoomName());
+        act(teacher, "/participants/" + adaId + "/remove").andExpect(status().isNoContent());
+
+        verify(store.galene).kick(roomName, adaId, "REMOVED");
+        act(ada, "/token")
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.reason").value("REMOVED"));
     }
 
     @Test
-    void liveKitDownIs503ButTheRemovalStands() throws Exception {
-        doThrow(new CallException(HttpStatus.SERVICE_UNAVAILABLE, "MEDIA_UNAVAILABLE"))
-                .when(store.liveKit).removeParticipant(any(), any());
+    void removingSomeonePausedInTheLobbyEndsTheirPause() throws Exception {
+        connected("c-ada", "ada", "ROLE_STUDENT");
+        act(teacher, "/participants/" + adaId + "/pause").andExpect(status().isNoContent());
+        store.presence.left(roomName, "c-ada");
+
+        act(teacher, "/participants/" + adaId + "/remove").andExpect(status().isNoContent());
+
+        assertFalse(store.supervisor.isHeld(roomName, adaId));
+        verify(store.galene, never()).kick(roomName, adaId, "REMOVED");
+        act(ada, "/token").andExpect(jsonPath("$.reason").value("REMOVED"));
+    }
+
+    @Test
+    void nonModeratorCannotRemove() throws Exception {
+        act(ada, "/participants/" + mentorId + "/remove")
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.reason").value("NOT_A_MODERATOR"));
+
+        verify(store.galene, never()).kick(anyString(), anyString(), anyString());
+        assertTrue(store.presence.removed(roomName).isEmpty());
+    }
+
+    @Test
+    void galeneDownIs503ButTheRemovalStands() throws Exception {
+        connected("c-ada", "ada", "ROLE_STUDENT");
+        when(store.galene.kick(roomName, adaId, "REMOVED")).thenReturn(false);
 
         act(teacher, "/participants/" + adaId + "/remove")
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(header().string("Retry-After", "30"))
                 .andExpect(jsonPath("$.reason").value("MEDIA_UNAVAILABLE"));
         act(ada, "/token").andExpect(jsonPath("$.reason").value("REMOVED"));
+    }
+
+    @Test
+    void endingSendsEveryoneOutAndEndsTheCall() throws Exception {
+        store.presence.rememberPass(new CallParticipant(adaId, "ada", Set.of("ROLE_STUDENT")));
+        store.connections.joined(roomName, "c-ada", adaId);
+        assertEquals(CallState.LIVE, room.getState());
+
+        act(teacher, "/end").andExpect(status().isNoContent());
+
+        verify(store.galene).end(roomName);
+        assertEquals(CallState.IDLE, room.getState());
+        assertTrue(store.presence.present(roomName).isEmpty());
+        verify(store.messaging).convertAndSend("/topic/group/12", new CallEvent("callServer", room.getId(), "ended", 0));
+    }
+
+    @Test
+    void galeneNotSetUpIs503() throws Exception {
+        connected("c-ada", "ada", "ROLE_STUDENT");
+        store.properties.getGalene().setKey("");
+
+        act(teacher, "/participants/" + adaId + "/pause")
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.reason").value("MEDIA_UNAVAILABLE"));
     }
 }
