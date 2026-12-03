@@ -965,8 +965,19 @@ public class PersonApiController {
      *         search query.
      */
     @GetMapping("/people/search")
-    public ResponseEntity<List<Person>> searchPeople(@RequestParam("query") String query) {
+    public ResponseEntity<List<Person>> searchPeople(Authentication authentication, @RequestParam("query") String query) {
         List<Person> people = repository.findByNameContainingIgnoreCaseOrEmailContainingIgnoreCase(query, query);
+            
+        boolean isPrivileged = authentication.getAuthorities().stream()
+            .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN")
+                        || a.getAuthority().equals("ROLE_TEACHER"));
+
+        people.forEach(person -> {
+            if (!authentication.getName().equals(person.getUid()) && !isPrivileged) {
+                person.setGradesJson(null);
+            }
+        });
+        
         return new ResponseEntity<>(people, HttpStatus.OK);
     }
 }
