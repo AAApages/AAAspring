@@ -68,19 +68,25 @@ class GaleneModeratorsTest {
         }
     }
 
-    /** What reaches CallConnectionService; failSync makes the next catch-up fail, as a database error would. */
+    /**
+     * What reaches CallConnectionService. failSync makes the next catch-up fail partway, as a database
+     * error would; an UnexpectedRollbackException comes once it has run, as Spring's commit throws it.
+     */
     static final class HeardEvents implements GaleneEvents {
         final List<String> heard = new ArrayList<>();
         RuntimeException failSync;
 
         @Override
         public void synced(String room, Map<String, String> connections) {
-            if (failSync != null) {
-                RuntimeException failure = failSync;
-                failSync = null;
+            RuntimeException failure = failSync;
+            failSync = null;
+            if (failure != null && !(failure instanceof UnexpectedRollbackException)) {
                 throw failure;
             }
             heard.add("synced " + room + " " + new java.util.TreeMap<>(connections));
+            if (failure != null) {
+                throw failure;
+            }
         }
 
         @Override
@@ -274,6 +280,7 @@ class GaleneModeratorsTest {
 
         moderators.ready("room-a");
 
+        assertEquals(List.of("synced room-a {c1=ident-ada}"), events.heard);
         assertFalse(galene.lastSocket().closed, "Spring knows who is in the room, so it stays");
         assertEquals(1, galene.endpoints.size());
     }
