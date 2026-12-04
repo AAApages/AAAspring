@@ -467,7 +467,7 @@ class AssignmentsApiControllerCreatorTest {
             org.mockito.ArgumentCaptor<Assignment> saved = org.mockito.ArgumentCaptor.forClass(Assignment.class);
             verify(assignmentRepo).save(saved.capture());
             Assignment created = saved.getValue();
-            created.setAiRubric("Score 0.9: great\nScore 0.5: ok\nScore 0: missing");
+            created.setAiRubric(RegradeService.READY_RUBRIC);
             List<AssignmentRubricService.Check> checks = AssignmentRubricService.runChecks(created, List.of());
             assertTrue(checks.stream().allMatch(AssignmentRubricService.Check::ok), checks.toString());
         }
@@ -489,6 +489,32 @@ class AssignmentsApiControllerCreatorTest {
                 "AI rubric", "Grades in range", "AI queue")), failed.toString());
         }
 
+        @Test
+        void everyFailedCheckSaysHowToFixIt() {
+            Assignment broken = assignment(7L, " ");
+            broken.setPoints(0.0);
+            broken.setDueDate(null);
+            broken.setAssignmentType("essay");
+            broken.setContentUrl(null);
+            AssignmentSubmission overGraded = AssignmentCreatorFixtures.submission(1L, broken);
+            overGraded.setGrade(4.0);
+            overGraded.setNeedsAiRegrade(true);
+
+            java.util.Map<String, AssignmentRubricService.Fix> fixes = AssignmentRubricService.runChecks(broken, List.of(overGraded))
+                .stream().filter(check -> !check.ok())
+                .collect(java.util.stream.Collectors.toMap(AssignmentRubricService.Check::check, AssignmentRubricService.Check::fix));
+
+            assertEquals(java.util.Map.of(
+                "Name", AssignmentRubricService.Fix.EDIT_NAME,
+                "Points", AssignmentRubricService.Fix.EDIT_POINTS,
+                "Due date", AssignmentRubricService.Fix.EDIT_DUE_DATE,
+                "Submission type", AssignmentRubricService.Fix.EDIT_SUBMISSION_TYPE,
+                "Content URL", AssignmentRubricService.Fix.EDIT_CONTENT_URL,
+                "AI rubric", AssignmentRubricService.Fix.REGENERATE_RUBRIC,
+                "Grades in range", AssignmentRubricService.Fix.REGRADE_OUT_OF_RANGE,
+                "AI queue", AssignmentRubricService.Fix.NONE), fixes);
+        }
+
         private void assertForbidden(org.junit.jupiter.api.function.Executable call) {
             org.springframework.web.server.ResponseStatusException e =
                 org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class, call);
@@ -499,15 +525,18 @@ class AssignmentsApiControllerCreatorTest {
     /** Rubric readiness (AssignmentRubricService) and the AI re-grade job built on it. */
     @Nested
     class RegradeService {
-        private static final String READY_RUBRIC = """
-                Score 0.9 — Strong / Exceptional
-                Great.
+        private static final String READY_RUBRIC = AssignmentRubricService.SCORING_POLICY_VERSION + "\n" + """
+                Score 0.9 — Complete
+                Completed work; small imperfections are acceptable.
 
-                **Score 0.75 — Adequate**
-                Fine.
+                Score 0.85 — Mostly Complete
+                A meaningful omission.
 
-                Score 0.5 — Limited
-                Thin.
+                **Score 0.75 — Limited**
+                A small amount of work.
+
+                Score 0.55 — No Meaningful Attempt
+                Unchanged starter code.
                 """;
 
         @BeforeEach
@@ -553,8 +582,35 @@ class AssignmentsApiControllerCreatorTest {
             // An old 1-4 rubric is only trusted when its top tier matches 90% of the points.
             assertFalse(AssignmentRubricService.isAiRubricReady(fourPoint, 5.0));
             assertFalse(AssignmentRubricService.isAiRubricReady(fourPoint, 100.0));
-            assertTrue(AssignmentRubricService.isAiRubricReady("Score 4.5 — Strong\nx\nScore 3 — Adequate\n", 5.0));
+            assertFalse(AssignmentRubricService.isAiRubricReady("Score 4.65 — Exceptional\nx\nScore 4.5 — Strong\n", 5.0));
             assertEquals(0.9, AssignmentRubricService.aiTopScore(AssignmentRubricService.maxScore(null)));
+        }
+
+        @Test
+        void oldRubricDoesNotQueuePreviouslyGradedSubmissions() throws Exception {
+            when(jdbcTemplate.queryForList(anyString())).thenReturn(List.of());
+
+            service().runOnce();
+
+            verifyNoInteractions(assignmentRepo, rubricService, aiGradingService, gradingService);
+            verify(jdbcTemplate, never()).update(anyString(), org.mockito.ArgumentMatchers.<Object[]>any());
+        }
+
+        @Test
+        void refreshesAnOldRubricForAnAlreadyQueuedSubmission() throws Exception {
+            Assignment assignment = assignment("Score 0.9 — Strong / Exceptional\nGreat.\nScore 0.8 — Adequate\nFine.");
+            flagged(10L);
+            when(assignmentRepo.findById(1L)).thenReturn(Optional.of(assignment));
+            when(rubricService.generateRubric(any(), any(), any(), eq(1.0))).thenReturn(READY_RUBRIC);
+            when(submissionRepo.findById(10L)).thenReturn(Optional.of(submission(10L, true)));
+            when(aiGradingService.grade(any()))
+                    .thenReturn(AssignmentAiGradingService.GradeResult.graded(0.9, 4, "Completed work.", false));
+
+            service().runOnce();
+
+            verify(jdbcTemplate).update("UPDATE assignment SET ai_rubric = ? WHERE id = ?", READY_RUBRIC, 1L);
+            verify(gradingService).recordAiGrade(eq(10L), eq(AssignmentSubmission.FIRST_REVISION), any());
+            assertEquals(READY_RUBRIC, assignment.getAiRubric());
         }
 
         // ---- re-grade job ----

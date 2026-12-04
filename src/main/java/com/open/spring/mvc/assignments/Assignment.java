@@ -40,40 +40,19 @@ import lombok.Setter;
 @NoArgsConstructor
 public class Assignment {
     public static final String DEFAULT_AI_RUBRIC = """
-Score 0.9 — Strong / Exceptional
-The submission is clear, well-organized, and substantively complete. It directly addresses the core requirement and goes further by including specific, relevant details (examples, data, edge cases, or context) that demonstrate genuine understanding. Reasoning is explicit and logically connects the details to the conclusion — a reader does not need to infer missing steps. Minor imperfections are acceptable, but nothing essential is missing.
+Score 0.9 — Complete
+Completed work demonstrates the required understanding. Small mistakes or imperfections are acceptable. Concise answers and equivalent correct approaches qualify without optional extensions, extra polish, or verbosity.
 
-Indicators:
- Fully addresses the prompt/requirement, including secondary or implied aspects
- Uses specific, relevant supporting details rather than generic statements
- Reasoning is explained, not just asserted
- Well-structured and easy to follow
+Score 0.85 — Mostly Complete
+Most work is complete, with a meaningful error or omission. Distinguish these gaps from small imperfections that still qualify for 0.9.
 
-Score 0.8 — Adequate
-The submission addresses the main requirement and is generally correct, but is noticeably thinner than a 0.9. It may rely on general statements rather than specific details, skip minor aspects of the prompt, or leave some reasoning implicit. A reader can follow it without major confusion, but it lacks the depth, precision, or supporting evidence of a top submission.
+Score 0.75 — Limited
+A small amount of meaningful work is present, but substantial requirements are missing or incorrect.
 
-Indicators:
- Core requirement is met; response is accurate
- Some relevant detail or context present, but not comprehensive
- Reasoning is present but may be brief or partially assumed
- Minor gaps that don't undermine the overall response
+Score 0.55 — No Meaningful Attempt
+The work is unchanged starter code, entirely incorrect, or does not meaningfully attempt the requirements. This is the lowest final AI grade for work that can be evaluated; inaccessible content and provider failures remain ungraded.
 
-Score 0.7 — Limited
-The submission is partial or shallow. It may address only part of the requirement, provide information without explaining its relevance, or offer a conclusion with little to no supporting reasoning. Important details are missing or vague, and the response reads as incomplete or underdeveloped rather than simply concise.
-
-Indicators:
- Only partially addresses the requirement
- Reasoning is shallow, generic, or largely missing
- Lacks specific supporting detail or context
- Reader is left with unanswered questions about how the conclusion was reached
-
-Score 0.55 — Insufficient
-The submission fails to meaningfully address the requirement. It may be off-topic, factually incorrect, too vague to evaluate, or missing entirely. There is little to no relevant reasoning or detail present.
-
-Indicators:
- Does not address the core requirement
- No meaningful reasoning or supporting detail
- Response is largely irrelevant, incorrect, or absent
+Only these four final scores are permitted. The server weights proportional internal scores before selecting the nearest band, with ties upward. Do not round individual hacks first or deduct repeatedly for one underlying error.
             """;
 
     @Id

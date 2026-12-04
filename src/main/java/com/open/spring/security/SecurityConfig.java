@@ -100,6 +100,10 @@ public class SecurityConfig {
                         // Admin-only writes are listed FIRST: rules are first-match-wins, and a
                         // method-less permitAll on /api/person/create would otherwise also permit
                         // DELETE and PUT on that path, shadowing the ROLE_ADMIN rules below.
+                        // Capstone mentoring comes first so a mentor's own PUT and DELETE are not caught by
+                        // the Admin-only rules below. Only these paths change; the public read is names only.
+                        .requestMatchers(HttpMethod.GET, "/api/person/capstones/mentors").permitAll()
+                        .requestMatchers("/api/person/capstones", "/api/person/capstones/**").hasAuthority("ROLE_MENTOR")
                         .requestMatchers(HttpMethod.DELETE, "/api/person/**").hasAuthority("ROLE_ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/person/**").hasAuthority("ROLE_ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/person/create").permitAll()
@@ -118,7 +122,6 @@ public class SecurityConfig {
                         // Face biometric data:
                         //   GET /faces  - teacher/admin only (scanner feed)
                         //   POST /register - any authenticated user (self-service face enrollment)
-                        .requestMatchers(HttpMethod.POST, "/api/face/register/public", "/api/face/register/public/").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/face/faces").hasAnyAuthority("ROLE_TEACHER", "ROLE_ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/face/register").hasAnyAuthority("ROLE_USER", "ROLE_STUDENT", "ROLE_TEACHER", "ROLE_ADMIN")
                         .requestMatchers("/api/face/**").hasAnyAuthority("ROLE_TEACHER", "ROLE_ADMIN")
@@ -129,7 +132,14 @@ public class SecurityConfig {
                         // ========== API ENDPOINTS (REQUIRE AT LEAST USER) ==========
                         // Previously public endpoints now require authenticated roles
                         .requestMatchers("/api/jokes/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
-                        // Pause Menu APIs should be public, except deleting a score
+                        // Pause Menu: reading is public; saving a score needs a signed-in account; deleting is Admin only
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/pausemenu/score", "/api/pausemenu/score/",
+                                "/api/pausemenu/score/save", "/api/pausemenu/score/save/",
+                                "/api/pausemenu/score/start", "/api/pausemenu/score/start/",
+                                "/api/pausemenu/score/progress", "/api/pausemenu/score/progress/",
+                                "/api/pausemenu/score/complete", "/api/pausemenu/score/complete/",
+                                "/api/pausemenu/score/api/gamer/score", "/api/pausemenu/score/api/gamer/score/").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/pausemenu/**").hasAuthority("ROLE_ADMIN")
                         .requestMatchers("/api/pausemenu/**").permitAll()
                         // Leaderboard should be public - displays scores without authentication
@@ -208,8 +218,8 @@ public class SecurityConfig {
                         // ========== ASSIGNMENT SUBMISSION ==========
                         // Submission authors must be authenticated before their personal AI keys can be used.
                         .requestMatchers(HttpMethod.POST, "/api/submissions/**").authenticated()
-                        // Assignment file uploads - public (student identity passed in multipart fields)
-                        .requestMatchers(HttpMethod.POST, "/api/assignment-submissions/upload").permitAll()
+                        // Assignment file uploads need a signed-in account; the handler also checks it is the student's own
+                        .requestMatchers(HttpMethod.POST, "/api/assignment-submissions/upload").authenticated()
                         // ==========================================
 
                         // ========== CS PATHWAY SETUP REPORT ==========
@@ -277,15 +287,15 @@ public class SecurityConfig {
         policy.put("/api/person/create", "permitAll");
         policy.put("/api/person/create/", "permitAll");
         policy.put("POST /api/person/create", "permitAll");
+        policy.put("GET /api/person/capstones/mentors", "permitAll");
+        policy.put("/api/person/capstones/**", "ROLE_MENTOR");
         policy.put("DELETE /api/person/**", "ROLE_ADMIN");
         policy.put("PUT /api/person/**", "ROLE_ADMIN");
         policy.put("GET /api/person/uid/**", "permitAll");
         // Face biometric endpoints
-        policy.put("POST /api/face/register/public", "permitAll");
         policy.put("GET /api/face/faces", "ROLE_TEACHER|ROLE_ADMIN");
         policy.put("POST /api/face/register", "ROLE_USER|ROLE_STUDENT|ROLE_TEACHER|ROLE_ADMIN");
         policy.put("/api/face/**", "ROLE_TEACHER|ROLE_ADMIN");
-        policy.put("POST /api/assignment-submissions/upload", "permitAll");
         policy.put("POST /api/assignments/auto-create", "ROLE_USER|ROLE_ADMIN|ROLE_TEACHER|ROLE_STUDENT|ROLE_ASSIGNMENT_SYNC");
         policy.put("/api/gist-connection", "authenticated");
         policy.put("/api/ai-connections", "authenticated");

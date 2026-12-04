@@ -89,9 +89,9 @@ class AssignmentAiGradingRunnerSelectionTest {
         String prompt = sentPrompt();
         assertTrue(prompt.contains("A hack the submission does not attempt scores 0."));
         assertTrue(prompt.contains("Not submitted: \"Popcorn Hack #2\" (hack-2)."));
-        // The server combines the hack scores by weight: (0.9 + 0) / 2 of 1 point.
+        // Internal total (0.9 + 0) / 2 maps to the minimum final band.
         assertEquals("graded", result.status());
-        assertEquals(0.45, result.grade(), 0.001);
+        assertEquals(0.55, result.grade(), 0.001);
     }
 
     @Test
