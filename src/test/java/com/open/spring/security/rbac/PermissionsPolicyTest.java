@@ -9,10 +9,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -56,15 +56,25 @@ class PermissionsPolicyTest {
     // ---------------------------------------------------------------- the file against the application
 
     @Test
-    void everyRequestIsInTheFileAndTheFileListsNothingElse() throws Exception {
-        Set<String> application = new TreeSet<>();
-        probed.forEach(p -> application.add(p.request()));
-        Set<String> file = new TreeSet<>(policy().entries().keySet());
+    void everyRequestIsCoveredByALineOfTheFile() throws Exception {
+        PolicyFile.Policy policy = policy();
+        List<String> problems = probed.stream().map(Probe.Probed::request).filter(request -> policy.lineFor(request) == null).toList();
+        assertTrue(problems.isEmpty(), problems.size() + " requests the file says nothing about: " + first(problems));
+    }
 
-        List<String> problems = new ArrayList<>();
-        application.stream().filter(request -> !file.contains(request)).forEach(request -> problems.add(request + " is not in the file"));
-        file.stream().filter(request -> !application.contains(request)).forEach(request -> problems.add(request + " is in the file and the application has no such request"));
-        assertTrue(problems.isEmpty(), problems.size() + " problems: " + first(problems));
+    /** So the file keeps no line for a route that is gone, and no rule that a deeper one has taken over. */
+    @Test
+    void everyLineOfTheFileDecidesSomeRequest() throws Exception {
+        PolicyFile.Policy policy = policy();
+        Set<String> deciding = new TreeSet<>();
+        probed.forEach(p -> {
+            PolicyFile.Line line = policy.lineFor(p.request());
+            if (line != null) {
+                deciding.add(line.name());
+            }
+        });
+        List<String> idle = policy.lines().stream().map(PolicyFile.Line::name).filter(name -> !deciding.contains(name)).toList();
+        assertTrue(idle.isEmpty(), idle.size() + " lines of the file decide no request of the application: " + first(idle));
     }
 
     @Test
@@ -113,7 +123,6 @@ class PermissionsPolicyTest {
     void theDraftOfWhatTheApplicationDoesPassesTheLoaderAndMatches() throws Exception {
         String draft = PolicyDraft.json(probed, "misc");
         PolicyFile.Policy parsed = PolicyFile.parse(draft);
-        assertEquals(probed.size(), parsed.entries().size());
         probed.forEach(p -> assertEquals(PolicyDraft.effective(p), parsed.levelOf(p.request()), p.request()));
         assertEquals(draft, PolicyDraft.json(probed, "misc"), "the same application must give the same draft");
         String out = System.getProperty("rbac.policy.draft");
@@ -127,75 +136,122 @@ class PermissionsPolicyTest {
     }
 
     // ---------------------------------------------------------------- the loader's own rules
+    //
+    // FAKE TEST PATHS. Every path below starts with /fake-test/. None of them is a route of this application and none
+    // of them is in permissions.json: they are made up to check how the file is read.
 
-    private static final String GOOD = """
-            {"role_names": ["ROLE_ADMIN", "ROLE_TEACHER"], "public": ["POST /authenticate"], "public_restricted": [],
-             "legacy_open": [{"owner": "misc", "requests": ["GET /open"]}], "signed_in": ["GET /me"],
-             "roles": [{"roles": ["ROLE_ADMIN"], "requests": ["DELETE /x/{id}"]},
-                       {"roles": ["ROLE_TEACHER", "ROLE_ADMIN"], "requests": ["GET /staff"]}]}
+    private static final String FAKE_TEST_FILE = """
+            {"role_names": ["ROLE_ADMIN", "ROLE_TEACHER"],
+             "groups": {"fake_test_admin": ["ROLE_ADMIN"], "fake_test_staff": ["ROLE_TEACHER", "ROLE_ADMIN"]},
+             "free": ["POST /fake-test/open-on-purpose", "GET /fake-test/area/open"],
+             "legacy_open": [{"owner": "fake-test-owner", "requests": ["GET /fake-test/open-undecided"]}],
+             "paths": {
+               "/fake-test/area": {"GET": "signed_in", "DELETE": "fake_test_admin"},
+               "/fake-test/area/{id}": {"GET": "fake_test_staff"},
+               "/fake-test/area/{id}/notes": {"GET": "signed_in"},
+               "/fake-test/area/mine": {"GET": "signed_in"}}}
             """;
 
+    private static String level(String fakeTestRequest) {
+        return PolicyFile.parse(FAKE_TEST_FILE).levelOf(fakeTestRequest);
+    }
+
     private static void refused(String from, String to, String words) {
-        assertTrue(GOOD.contains(from), "the example does not contain " + from);
-        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> PolicyFile.parse(GOOD.replace(from, to)));
+        assertTrue(FAKE_TEST_FILE.contains(from), "the example does not contain " + from);
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> PolicyFile.parse(FAKE_TEST_FILE.replace(from, to)));
         assertTrue(error.getMessage().contains(words), error.getMessage());
     }
 
     @Test
-    void aClearFileIsReadWithEachRequestsLevel() {
-        PolicyFile.Policy policy = PolicyFile.parse(GOOD);
-        Map<String, String> levels = new LinkedHashMap<>();
-        policy.entries().forEach((request, entry) -> levels.put(request, entry.level()));
-        assertEquals("anyone", levels.get("POST /authenticate"));
-        assertEquals("anyone", levels.get("GET /open"));
-        assertEquals("signed_in", levels.get("GET /me"));
-        assertEquals("roles:ROLE_ADMIN", levels.get("DELETE /x/{id}"));
-        assertEquals("roles:ROLE_ADMIN,ROLE_TEACHER", levels.get("GET /staff"));
-        assertEquals(null, policy.levelOf("GET /nowhere"));
+    void aPathCoversWhatIsUnderItUntilADeeperPathSaysOtherwise() {
+        assertEquals("signed_in", level("GET /fake-test/area"));
+        assertEquals("roles:ROLE_ADMIN", level("DELETE /fake-test/area/{id}/anything/below"));
+        assertEquals("roles:ROLE_ADMIN,ROLE_TEACHER", level("GET /fake-test/area/{id}"));
+        assertEquals("roles:ROLE_ADMIN,ROLE_TEACHER", level("GET /fake-test/area/{id}/other"));
+        assertEquals("signed_in", level("GET /fake-test/area/{id}/notes/{note}"));
     }
 
     @Test
-    void aRequestInTwoListsIsRefused() {
-        refused("\"GET /me\"", "\"GET /open\"", "it can be in only one");
-        refused("\"GET /staff\"", "\"DELETE /x/{id}\"", "it can be in only one");
-        refused("[\"POST /authenticate\"]", "[\"POST /authenticate\", \"POST /authenticate\"]", "it can be in only one");
+    void eachMethodIsReadOnItsOwn() {
+        assertEquals("roles:ROLE_ADMIN", level("DELETE /fake-test/area"));
+        assertEquals(null, level("POST /fake-test/area"), "no line says who may POST there");
+        assertEquals(null, level("GET /fake-test/elsewhere"));
+        assertEquals(null, level("GET /fake-test/areas"), "a path covers whole segments, not letters");
+    }
+
+    @Test
+    void aFixedSegmentWinsOverAVariableAndTheVariablesNameDoesNotMatter() {
+        assertEquals("signed_in", level("GET /fake-test/area/mine"));
+        assertEquals("roles:ROLE_ADMIN,ROLE_TEACHER", level("GET /fake-test/area/{other:[a-z/]{1,4}}"));
+    }
+
+    @Test
+    void anOpenRequestOpensItselfAndNothingUnderIt() {
+        assertEquals("anyone", level("POST /fake-test/open-on-purpose"));
+        assertEquals("anyone", level("GET /fake-test/open-undecided"));
+        assertEquals("anyone", level("GET /fake-test/area/open"));
+        assertEquals(null, level("POST /fake-test/open-on-purpose/below"));
+        assertEquals("roles:ROLE_ADMIN,ROLE_TEACHER", level("GET /fake-test/area/open/below"), "under an open request, the path rules still decide");
+        assertEquals(null, level("GET /fake-test/open-on-purpose"), "another method is another request");
+    }
+
+    @Test
+    void aFixedRequestBesideAnOpenVariableOneNeedsALineOfItsOwn() {
+        Map<String, String> fakeTestLevels = new TreeMap<>();
+        fakeTestLevels.put("POST /fake-test/report/{code}", "anyone");
+        fakeTestLevels.put("POST /fake-test/report/make-code", "signed_in");
+        assertEquals(Map.of("POST", Map.of("/fake-test/report/make-code", "signed_in")), PathRules.fewest(fakeTestLevels));
+    }
+
+    @Test
+    void aPathRuleCanNotOpenAnything() {
+        refused("\"DELETE\": \"fake_test_admin\"", "\"DELETE\": \"anyone\"", "written in free");
+        refused("\"DELETE\": \"fake_test_admin\"", "\"DELETE\": \"free\"", "written in free");
+    }
+
+    @Test
+    void aRequestSaidTwiceIsRefused() {
+        refused("\"GET /fake-test/area/open\"]", "\"GET /fake-test/area/open\", \"GET /fake-test/open-undecided\"]", "written twice");
+        refused("\"GET /fake-test/area/open\"]", "\"GET /fake-test/area/mine\"]", "is said twice");
+        refused("\"/fake-test/area/mine\"", "\"/fake-test/area/{other}\"", "is said twice");
+        refused("\"/fake-test/area/mine\"", "\"/fake-test/area\"", "not valid JSON");
+    }
+
+    @Test
+    void aGroupThatIsUnknownEmptyRepeatedOrUnusedIsRefused() {
+        refused("\"GET\": \"fake_test_staff\"", "\"GET\": \"fake_test_nobody\"", "not in groups");
+        refused("[\"ROLE_ADMIN\"], ", "[], ", "needs a list of roles");
+        refused("[\"ROLE_TEACHER\", \"ROLE_ADMIN\"]", "[\"ROLE_ADMIN\"]", "repeats the roles of another group");
+        refused("\"GET\": \"fake_test_staff\"", "\"GET\": \"signed_in\"", "used by no path");
+        refused("\"fake_test_admin\": [", "\"signed_in\": [", "cannot be a group's name");
     }
 
     @Test
     void aRoleThatIsNotDeclaredIsRefused() {
-        refused("\"roles\": [\"ROLE_ADMIN\"],", "\"roles\": [\"ROLE_ADMINISTRATOR\"],", "not in role_names");
+        refused("[\"ROLE_ADMIN\"], ", "[\"ROLE_ADMINISTRATOR\"], ", "not in role_names");
         refused("\"role_names\": [\"ROLE_ADMIN\", \"ROLE_TEACHER\"]", "\"role_names\": [\"admin\"]", "not a role name");
         refused("\"role_names\": [\"ROLE_ADMIN\", \"ROLE_TEACHER\"]", "\"role_names\": []", "role_names is empty");
     }
 
     @Test
     void aLegacyOpenGroupNeedsAnOwnerAndRequests() {
-        refused("\"owner\": \"misc\", ", "", "needs an owner");
-        refused("\"owner\": \"misc\"", "\"owner\": \" \"", "needs an owner");
-        refused("\"requests\": [\"GET /open\"]", "\"requests\": []", "lists no requests");
-        refused("\"owner\": \"misc\"", "\"owner\": \"misc\", \"review_by\": \"2027-01-31\"", "unknown key");
-    }
-
-    @Test
-    void aRoleGroupThatIsEmptyOrRepeatedIsRefused() {
-        refused("\"roles\": [\"ROLE_ADMIN\"],", "\"roles\": [],", "needs a list of roles");
-        refused("\"roles\": [\"ROLE_TEACHER\", \"ROLE_ADMIN\"]", "\"roles\": [\"ROLE_ADMIN\"]", "repeats the roles of an earlier group");
-        refused("\"requests\": [\"GET /staff\"]", "\"requests\": []", "lists no requests");
+        refused("\"owner\": \"fake-test-owner\", ", "", "needs an owner");
+        refused("\"owner\": \"fake-test-owner\"", "\"owner\": \" \"", "needs an owner");
+        refused("\"requests\": [\"GET /fake-test/open-undecided\"]", "\"requests\": []", "lists no requests");
     }
 
     @Test
     void anEntryThatIsNotAMethodAndAPathIsRefused() {
-        refused("\"GET /me\"", "\"/me\"", "not \"METHOD /path\"");
-        refused("\"GET /me\"", "\"get /me\"", "not \"METHOD /path\"");
-        refused("\"GET /me\"", "\"ANY /me\"", "not \"METHOD /path\"");
-        refused("\"GET /me\"", "7", "not a text");
+        refused("\"GET /fake-test/area/open\"", "\"/fake-test/area/open\"", "not \"METHOD /path\"");
+        refused("\"GET /fake-test/area/open\"", "7", "not a text");
+        refused("\"DELETE\": ", "\"ANY\": ", "is not a method");
+        refused("\"/fake-test/area/mine\"", "\"fake-test/area/mine\"", "is not a path");
     }
 
     @Test
     void aMissingOrUnknownKeyIsRefused() {
-        refused("\"signed_in\": [\"GET /me\"],", "", "needs the key signed_in");
-        refused("\"signed_in\"", "\"signedIn\"", "unknown key");
-        refused("\"public_restricted\": []", "\"public_restricted\": {}", "must be a list");
-        refused("\"public\": [\"POST /authenticate\"],", "\"public\": [\"POST /authenticate\"], \"public\": [],", "not valid JSON");
+        refused("\"free\"", "\"public\"", "unknown key");
+        refused("\"free\": [\"POST /fake-test/open-on-purpose\", \"GET /fake-test/area/open\"],", "", "needs the key free");
+        refused("\"paths\": {", "\"paths\": [], \"was\": {", "unknown key");
     }
 }
