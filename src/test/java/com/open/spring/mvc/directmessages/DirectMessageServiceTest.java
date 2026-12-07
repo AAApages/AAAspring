@@ -437,6 +437,51 @@ class DirectMessageServiceTest {
     }
 
     @Test
+    void stoppingAfterTypingSendsOneStoppedFrameOnTheStatusTopicAndLetsTheNextTypingThrough() {
+        DirectMessageConversation conversation = service.getOrCreateConversation(alice, List.of(bob));
+        assertTrue(service.typing(conversation, alice));
+
+        assertTrue(service.stoppedTyping(conversation, alice));
+
+        List<SentFrame> frames = framesOn("/topic/dm/1/status");
+        assertEquals(2, frames.size());
+        assertEquals(DirectMessageStatusEvent.stoppedTyping(1L, "alice", "alice"), frames.get(1).payload());
+        assertTrue(framesOn("/topic/dm/1").isEmpty());
+        // Inside the throttle window, but the stop forgot the last signal, so typing again shows at once.
+        clock.advanceMillis(100);
+        assertTrue(service.typing(conversation, alice));
+    }
+
+    @Test
+    void aStopWithNoTypingBeforeItTellsNobody() {
+        DirectMessageConversation conversation = service.getOrCreateConversation(alice, List.of(bob));
+
+        assertFalse(service.stoppedTyping(conversation, alice));
+        assertTrue(service.typing(conversation, alice));
+        assertTrue(service.stoppedTyping(conversation, alice));
+        assertFalse(service.stoppedTyping(conversation, alice));
+
+        assertEquals(2, sentFrames.size());
+    }
+
+    @Test
+    void sendingAMessageEndsTypingSoTheNextKeystrokeShowsAtOnce() {
+        DirectMessageConversation conversation = service.getOrCreateConversation(alice, List.of(bob));
+        assertTrue(service.typing(conversation, alice));
+        service.postMessage(conversation, alice, "hello");
+        clock.advanceMillis(100);
+
+        assertTrue(service.typing(conversation, alice));
+        // Nothing to stop after the send: the message itself told everyone.
+        sentFrames.clear();
+        service.postMessage(conversation, alice, "again");
+        assertFalse(service.stoppedTyping(conversation, alice));
+        assertTrue(framesOn("/topic/dm/1/status").stream()
+            .noneMatch(frame -> frame.payload() instanceof DirectMessageStatusEvent event
+                && DirectMessageStatusEvent.STOPPED_TYPING.equals(event.type())));
+    }
+
+    @Test
     void markingReadBroadcastsOneReadEventWithTheMessageIdAndTime() {
         DirectMessageConversation conversation = service.getOrCreateConversation(alice, List.of(bob));
         service.postMessage(conversation, alice, "hello");
