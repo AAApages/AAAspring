@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.core.util.DefaultIndenter;
 import com.fasterxml.jackson.core.util.DefaultPrettyPrinter;
@@ -20,7 +21,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  *
  * <p>For each request, who can make it is what the filter chain lets through, narrowed by the guard annotation on the
  * handler when there is one. A check written inside a handler is not counted: it stays in the code. A request anyone
- * can make goes to {@code legacy_open}, never to {@code public}: only a person can say it is open on purpose.
+ * can make goes to {@code legacy_open}, never to {@code free}: only a person can say it is open on purpose.
  */
 final class PolicyDraft {
 
@@ -57,41 +58,45 @@ final class PolicyDraft {
             .comparing((String request) -> request.substring(request.indexOf(' ') + 1))
             .thenComparing(request -> request);
 
-    /** The draft file's text, with one request on each line so a change shows as one line. */
+    /** The draft file's text: the fewest path rules that give every request the level the application gives it. */
     static String json(List<Probe.Probed> probed, String owner) throws IOException {
-        List<String> open = new ArrayList<>();
-        List<String> signedIn = new ArrayList<>();
-        Map<String, List<String>> byRoles = new TreeMap<>(Comparator.comparingInt((String roles) -> roles.split(",").length).thenComparing(roles -> roles));
+        Map<String, String> levels = new TreeMap<>(BY_PATH_THEN_METHOD);
         for (Probe.Probed p : probed) {
             String level = effective(p);
-            switch (level) {
-                case "anyone" -> open.add(p.request());
-                case "signed_in" -> signedIn.add(p.request());
-                case "nobody" -> throw new IllegalStateException(p.request() + " can be made by nobody: look at it by hand");
-                default -> byRoles.computeIfAbsent(level.substring("roles:".length()), key -> new ArrayList<>()).add(p.request());
+            if (level.equals("nobody")) {
+                throw new IllegalStateException(p.request() + " can be made by nobody: look at it by hand");
+            }
+            levels.put(p.request(), level);
+        }
+
+        Map<String, String> groupNames = new TreeMap<>();
+        Map<String, Object> groups = new TreeMap<>();
+        for (String level : levels.values()) {
+            if (level.startsWith("roles:")) {
+                List<String> roles = List.of(level.substring("roles:".length()).split(","));
+                String name = roles.stream().map(role -> role.replace("ROLE_", "").toLowerCase()).collect(Collectors.joining("_"));
+                groupNames.put(level, name);
+                groups.put(name, roles);
             }
         }
-        open.sort(BY_PATH_THEN_METHOD);
-        signedIn.sort(BY_PATH_THEN_METHOD);
+        groupNames.put(PolicyFile.SIGNED_IN, PolicyFile.SIGNED_IN);
+
+        List<String> open = levels.keySet().stream().filter(request -> levels.get(request).equals("anyone")).toList();
+        Map<String, Map<String, String>> paths = new TreeMap<>();
+        for (Map.Entry<String, Map<String, String>> method : PathRules.fewest(levels).entrySet()) {
+            method.getValue().forEach((path, level) -> paths.computeIfAbsent(path, key -> new TreeMap<>(Comparator.comparingInt(PolicyFile.METHODS::indexOf)))
+                    .put(method.getKey(), groupNames.get(level)));
+        }
 
         Map<String, Object> file = new LinkedHashMap<>();
         file.put("role_names", Reading.ROLES);
-        file.put("public", List.of());
-        file.put("public_restricted", List.of());
+        file.put("groups", groups);
+        file.put("free", List.of());
         Map<String, Object> group = new LinkedHashMap<>();
         group.put("owner", owner);
         group.put("requests", open);
         file.put("legacy_open", List.of(group));
-        file.put("signed_in", signedIn);
-        List<Map<String, Object>> roles = new ArrayList<>();
-        byRoles.forEach((names, requests) -> {
-            requests.sort(BY_PATH_THEN_METHOD);
-            Map<String, Object> one = new LinkedHashMap<>();
-            one.put("roles", List.of(names.split(",")));
-            one.put("requests", requests);
-            roles.add(one);
-        });
-        file.put("roles", roles);
+        file.put("paths", paths);
 
         DefaultPrettyPrinter printer = new DefaultPrettyPrinter();
         printer.indentArraysWith(DefaultIndenter.SYSTEM_LINEFEED_INSTANCE);
