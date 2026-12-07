@@ -200,16 +200,29 @@ People react to a message in a group chat or a direct message with one of six em
 
 ## Direct message typing and read receipts
 
-Both go to `/topic/dm/{id}/status`, never to `/topic/dm/{id}`: a page treats every frame on the message topic as a message. A frame is `{type, conversationId, uid, name, lastReadMessageId, readAt}`, with `type` `typing` (the last two null) or `read`.
+Both go to `/topic/dm/{id}/status`, never to `/topic/dm/{id}`: a page treats every frame on the message topic as a message. A frame is `{type, conversationId, uid, name, lastReadMessageId, readAt}`, with `type` `typing` or `stopped-typing` (the last two null) or `read`.
 
 | Method | Route | Operation | Who |
 |---|---|---|---|
 | POST | `/api/dm/conversations/{id}/typing` | Send a `typing` frame; 204, also when dropped. At most one per person per conversation every 2 s, tracked in memory, nothing stored | Participants, under the send rule, so none in a conversation that includes a mentor |
+| DELETE | `/api/dm/conversations/{id}/typing` | Send a `stopped-typing` frame (the composer was emptied, the message sent or the conversation left); 204. Sent only after a `typing` frame went out, so a stop with nothing to stop says nothing. Posting a message also forgets the throttle, so the next keystroke shows at once | Participants |
 | GET | `/api/dm/conversations/{id}/read-state` | `[{uid, name, lastReadMessageId, readAt}]` for every other participant; nulls for someone who has read nothing | Participants |
 
 - A `read` frame goes out after the save commits, and only when a read marker moves forward: marking a conversation read, or sending in it. A mentor may still mark a conversation read, so that sends one too.
 - `direct_message_read_state.last_read_at` holds the time. `ModelInit` adds the column at startup to a database made before it (`ddl-auto` is `none`, so Hibernate never would; without it sending, marking read and read-state answer 500), and includes it when it creates the table. `docs/migrations/2026-11-dm-last-read-at.sql` is the same statement, for adding it by hand. Rows saved before then keep null.
 - Tests: `./mvnw test -Dtest='DirectMessage*Test'`.
+
+## Group chat typing
+
+`GroupChatTypingController` sends a group's typing frames from REST, under the signed-in account's name, so a page never chooses whose typing it shows. The frames are the socket's: `typingStartServer` and `typingStopServer` on `/topic/group/{groupId}`, with `sender` the account's name.
+
+| Method | Route | Operation | Who |
+|---|---|---|---|
+| POST | `/api/groups/chat/{groupId}/typing` | Send `typingStartServer`; 204, also when dropped. At most one per person per group every 2 s (`GroupChatTypingService`, in memory, nothing stored); 404 for a group that doesn't exist | Signed in, under the mentor rule for groups |
+| DELETE | `/api/groups/chat/{groupId}/typing` | Send `typingStopServer`, only after a start went out; 204 | Signed in |
+
+- It is its own controller so `GroupChatApiController`'s constructor, which several tests build by hand, stays as it was.
+- Tests: `./mvnw test -Dtest='GroupChatTypingServiceTest'`.
 
 ## Testing
 
@@ -232,7 +245,7 @@ These were each reproduced against a local server built from `master` on 2026-10
 
 - **Sending a message over the WebSocket fails.** Since commit `27a58329` ("identity service delegation, remove client controlled sender"), `sendMessage` resolves the sender with `GroupChatIdentityService`, which reads Spring Security's context. Nothing puts the signed-in account into that context for WebSocket messages: `/ws-chat` is `permitAll`, and `ChatSocketIdentityInterceptor` reads the login cookie only for the direct message topic check, without setting a Principal. So every `sendMessage`, signed in or not, is answered with `errorServer` "Authentication required", and the message is neither saved nor broadcast. Sending with `POST /api/groups/chat/{groupId}/messages` works: the message is broadcast to every subscriber with the signed-in account's name. The course site's chats send over the WebSocket, so they are affected.
 - **`group_chat_read_state` is never created on an existing database.** #225 added the `GroupChatReadState` entity, but nothing creates its table, and Hibernate runs with `ddl-auto=none`. On a database without the table, `POST /api/groups/chat/{groupId}/read` returns 500 (`no such table: group_chat_read_state`), and `GET /api/groups/chat/unread` fails the same way for anyone in a group. `direct_message_read_state` is created in `ModelInit`; this table needs the same.
-- **The client chooses the name for presence and typing.** `joinGroup`, `typingStart` and `heartbeat` use the `sender` field the client sends, even from a socket that isn't signed in.
+- **The client chooses the name for presence and socket typing.** `joinGroup`, `typingStart` and `heartbeat` use the `sender` field the client sends, even from a socket that isn't signed in. Typing sent through `POST /api/groups/chat/{groupId}/typing` (see Group chat typing) uses the signed-in account's name; Messages (`/dm`) sends it that way.
 - **No membership checks.** Any signed-in account that isn't a mentor can read and send in any group, list, download and upload its files, and manage any group, its members and its grades. The membership checks in `GroupChatApiController` are commented out. Mentors are checked: see [Mentors](#mentors). The older `/api/chat/{groupId}` (`ChatApiController`, its own `chat_history.jsonl` per group) does check: only a group's members, teachers and admins read it, and only members post.
 - **Anyone can follow a group's socket topic.** `/ws-chat` is `permitAll`, so anyone, signed in or not, can subscribe to `/topic/group/{id}` and receive what is posted there live. `GroupChatWebSocketController` drops an event from a socket with no signed-in identity, and checks no membership for one that has one (mentors are checked: see [Mentors](#mentors)). Direct message topics are guarded (`DirectMessageTopicGuard`).
 - **Edit and delete require the stored author uid.** The REST controller passes the authenticated account's uid through the realtime service; display names never establish ownership. Legacy messages without `author_uid` cannot be edited or deleted through these routes. Teachers cannot delete another account's message.
