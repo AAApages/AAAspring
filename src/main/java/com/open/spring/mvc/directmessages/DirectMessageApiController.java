@@ -458,6 +458,34 @@ public class DirectMessageApiController {
         return new ResponseEntity<>(HttpStatus.NO_CONTENT);
     }
 
+    /**
+     * "I stopped typing" (the box was cleared, or went idle): 204 for any participant, also when there was no
+     * typing signal to take back. Needs no mentor check: only a typing signal that went out has a stop to send.
+     */
+    @DeleteMapping("/conversations/{id}/typing")
+    @Transactional(readOnly = true)
+    public ResponseEntity<Object> stoppedTyping(
+            @AuthenticationPrincipal UserDetails userDetails,
+            @PathVariable("id") Long id) {
+        Person person = currentPerson(userDetails);
+        if (person == null) {
+            return new ResponseEntity<>(Map.of("error", "User not authenticated"), HttpStatus.UNAUTHORIZED);
+        }
+
+        Optional<DirectMessageConversation> conversationOpt = conversationRepository.findById(id);
+        if (conversationOpt.isEmpty()) {
+            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
+        }
+
+        DirectMessageConversation conversation = conversationOpt.get();
+        if (!directMessageService.isParticipant(conversation, person)) {
+            return new ResponseEntity<>(HttpStatus.FORBIDDEN);
+        }
+
+        directMessageService.stoppedTyping(conversation, person);
+        return new ResponseEntity<>(HttpStatus.NO_CONTENT);
+    }
+
     /** What the other participants have read, for "Seen" under the caller's newest message. */
     @GetMapping("/conversations/{id}/read-state")
     @Transactional(readOnly = true)
