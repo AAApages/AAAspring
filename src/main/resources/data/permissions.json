@@ -54,8 +54,6 @@
   ],
   "paths": {
     "/admin": { "GET": "signed_in" },
-    "/adventure": { "GET": "signed_in", "POST": "signed_in" },
-    "/adventure/{}": { "PUT": "signed_in" },
     "/api": { "GET": "member", "POST": "member", "PUT": "member", "PATCH": "member", "DELETE": "member" },
     "/api/ai-connections": { "GET": "signed_in" },
     "/api/ai-connections/{}": { "PUT": "signed_in", "DELETE": "signed_in" },
@@ -93,7 +91,6 @@
     "/api/user-certificates": { "POST": "staff" },
     "/api/user-certificates/{}": { "DELETE": "staff" },
     "/birds": { "GET": "signed_in" },
-    "/blackjack": { "GET": "signed_in" },
     "/factorial": { "GET": "signed_in" },
     "/factorial-calculate": { "GET": "signed_in" },
     "/gdp": { "GET": "signed_in" },
