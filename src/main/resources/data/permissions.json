@@ -79,6 +79,7 @@
     "/api/imports": { "GET": "admin", "POST": "admin" },
     "/api/pausemenu/score": { "POST": "signed_in" },
     "/api/pausemenu/score/{}": { "DELETE": "admin" },
+    "/api/people/bulk": { "GET": "admin", "POST": "admin" },
     "/api/person/capstones": { "GET": "mentor", "DELETE": "mentor" },
     "/api/person/capstones/choice": { "PUT": "mentor" },
     "/api/person/capstones/request": { "POST": "mentor" },
