@@ -6,6 +6,48 @@ and keeps a connection of its own to each call, so Galène needs no accounts and
 This guide sets one up and turns calls on. How the calls code works is in
 [calls-architecture.md](calls-architecture.md).
 
+## Production with Docker
+
+This does steps 1 to 3 below for you, on Spring's server or a server of its own. Do it in this order.
+
+1. **DNS:** point `galene.opencodingsociety.com` at the server.
+2. **Firewall** (AWS security group): open 80/TCP, 443/TCP, 1194/TCP and UDP, and 40000-49999/UDP.
+3. **`.env`** in the Spring directory. Make the key with the command in step 2 below. `GALENE_TURN` is
+   the server's public IP, which a cloud server behind NAT can't find for itself:
+
+   ```text
+   GALENE_URL=https://galene.opencodingsociety.com
+   GALENE_KEY=<the key>
+   GALENE_TURN=<public IP>:1194
+   calls.enabled=true
+   ```
+
+4. **Start Galène.** It stops with a message if a value is missing or malformed:
+
+   ```bash
+   docker compose --env-file .env -f galene/docker-compose.yml up -d --build
+   ```
+
+5. **HTTPS:** copy `nginx_galene.conf` into nginx's sites, then:
+
+   ```bash
+   sudo certbot --nginx -d galene.opencodingsociety.com
+   ```
+
+6. **Rebuild Spring** so it reads `.env`. A plain `docker compose restart` doesn't:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+7. **Check:** signed in on the Pages site, `GET /api/calls/live` answers `[]`, not
+   `404 {"reason":"calls_disabled"}`.
+8. **Turn on the page:** set `enabled: true` under `calls:` in the Pages `_config.yml`, then try a
+   call (step 5 below).
+
+A server of its own needs only this repo's `galene` directory, `nginx_galene.conf` and a `.env` with
+the first three lines; steps 6 to 8 still happen on Spring and Pages.
+
 ## 1. Build Galène
 
 Galène is one Go program. Build it at the release tag (Go 1.24 or later):
