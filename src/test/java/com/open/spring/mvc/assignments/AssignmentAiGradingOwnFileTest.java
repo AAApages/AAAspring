@@ -60,10 +60,7 @@ class AssignmentAiGradingOwnFileTest {
         assignment = assignment(1L, "hw-1");
         assignment.setHackWeights(AssignmentRubricService.hackWeightsJson(
             "Hack #1 (Weight: 60%) First task. Hack #2 (Weight: 40%) Second task."));
-        when(router.generate(anyString(), any(), anyInt())).thenReturn("""
-            {"score":0.9,"quality":3,"feedback":"Some work done.",
-             "hacks":[{"hack":"Hack #1","score":0.5},{"hack":"Hack #2","score":0.5}]}
-            """);
+        when(router.generate(anyString(), any(), anyInt())).thenReturn(SixBandGradingFixtures.twoHacks());
     }
 
     @Test
