@@ -138,7 +138,7 @@ public class SprintRetroService {
 
     /** Every sprint, for teachers. */
     public List<SprintView> sprints() {
-        return sprintRepository.findAllByOrderByStartDateAscIdAsc().stream().map(SprintView::of).toList();
+        return liveSprints().stream().map(SprintView::of).toList();
     }
 
     /** The sprints the person can reflect on: every sprint for a teacher, else see the class rules above. */
@@ -158,10 +158,16 @@ public class SprintRetroService {
         return classes.classesOf(person);
     }
 
+    /** Adds a sprint; one deleted earlier with the same class and name is brought back instead. */
     @Transactional
     public SprintView createSprint(Person teacher, String name, LocalDate startDate, LocalDate endDate, String course) {
-        SprintRetroEntity sprint = new SprintRetroEntity();
-        apply(sprint, name, startDate, endDate, cleanCourse(course));
+        String clean = cleanCourse(course);
+        String key = key(clean, trim(name));
+        SprintRetroEntity sprint = sprintRepository.findAllByOrderByStartDateAscIdAsc().stream()
+                .filter(s -> isDeleted(s) && key(s.getCourse(), s.getName()).equals(key))
+                .findFirst().orElseGet(SprintRetroEntity::new);
+        apply(sprint, name, startDate, endDate, clean);
+        sprint.setDeleted(false);
         sprint.setCreatedBy(teacher);
         sprint.setCreatedAt(LocalDateTime.now(clock));
         return SprintView.of(sprintRepository.save(sprint));
@@ -170,7 +176,8 @@ public class SprintRetroService {
     /**
      * Makes the stored sprints match the school calendar, matching by class and name so
      * reflections stay attached, and returns every sprint. A row is written only when it is new or
-     * its dates moved. Sprints the calendar does not list are left alone so no student work is lost.
+     * its dates moved. Sprints the calendar does not list are left alone so no student work is lost,
+     * and a sprint a teacher deleted stays deleted.
      */
     @Transactional
     public List<SprintView> syncCalendar(Person teacher, List<CalendarSprint> calendar) {
@@ -178,7 +185,9 @@ public class SprintRetroService {
             throw new InvalidRetroException("the calendar lists no sprints");
         }
         Map<String, SprintRetroEntity> byKey = new LinkedHashMap<>();
-        sprintRepository.findAllByOrderByStartDateAscIdAsc()
+        // Live sprints first, so a deleted one never hides a live one of the same class and name.
+        sprintRepository.findAllByOrderByStartDateAscIdAsc().stream()
+                .sorted(Comparator.comparing(SprintRetroService::isDeleted))
                 .forEach(sprint -> byKey.putIfAbsent(key(sprint.getCourse(), sprint.getName()), sprint));
         for (CalendarSprint entry : calendar) {
             String name = trim(entry.name());
@@ -186,8 +195,8 @@ public class SprintRetroService {
             SprintRetroEntity existing = name == null ? null : byKey.get(key(course, name));
             if (existing == null) {
                 createSprint(teacher, entry.name(), entry.startDate(), entry.endDate(), course);
-            } else if (!Objects.equals(existing.getStartDate(), entry.startDate())
-                    || !Objects.equals(existing.getEndDate(), entry.endDate())) {
+            } else if (!isDeleted(existing) && (!Objects.equals(existing.getStartDate(), entry.startDate())
+                    || !Objects.equals(existing.getEndDate(), entry.endDate()))) {
                 apply(existing, entry.name(), entry.startDate(), entry.endDate(), course);
                 sprintRepository.save(existing);
             }
@@ -199,7 +208,7 @@ public class SprintRetroService {
     @Transactional
     public Optional<SprintView> updateSprint(Long id, String name, LocalDate startDate, LocalDate endDate, String course) {
         String clean = cleanCourse(course);
-        return sprintRepository.findById(id).map(sprint -> {
+        return liveSprint(id).map(sprint -> {
             apply(sprint, name, startDate, endDate, clean);
             return SprintView.of(sprintRepository.save(sprint));
         });
@@ -207,18 +216,20 @@ public class SprintRetroService {
 
     /**
      * Deletes a sprint nobody has reflected on; false when there is no such sprint. A sprint with
-     * reflections is refused so student work is never lost by accident.
+     * reflections is refused so student work is never lost by accident. The row is only marked
+     * deleted, or the next school calendar sync would add the sprint back.
      */
     @Transactional
     public boolean deleteSprint(Long id) {
-        Optional<SprintRetroEntity> sprint = sprintRepository.findById(id);
+        Optional<SprintRetroEntity> sprint = liveSprint(id);
         if (sprint.isEmpty()) {
             return false;
         }
         if (reflectionRepository.existsBySprint(sprint.get())) {
             throw new SprintInUseException("students have reflected on this sprint, so it cannot be deleted");
         }
-        sprintRepository.delete(sprint.get());
+        sprint.get().setDeleted(true);
+        sprintRepository.save(sprint.get());
         return true;
     }
 
@@ -228,7 +239,7 @@ public class SprintRetroService {
      */
     @Transactional(readOnly = true)
     public Optional<ReflectionView> reflection(Long sprintId, Person person) {
-        return sprintRepository.findById(sprintId).flatMap(sprint -> {
+        return liveSprint(sprintId).flatMap(sprint -> {
             SprintReflectionEntity reflection = reflectionRepository.findBySprintAndPerson(sprint, person).orElse(null);
             if (reflection == null && !forTheirClass(sprint, person)) {
                 return Optional.empty();
@@ -241,7 +252,7 @@ public class SprintRetroService {
     @Transactional
     public Optional<ReflectionView> saveStudentPart(Long sprintId, Person student, StudentPart part) {
         StudentPart clean = validate(part);
-        return sprintRepository.findById(sprintId)
+        return liveSprint(sprintId)
                 .filter(sprint -> forTheirClass(sprint, student)
                         || reflectionRepository.findBySprintAndPerson(sprint, student).isPresent())
                 .map(sprint -> {
@@ -256,7 +267,7 @@ public class SprintRetroService {
     @Transactional
     public Optional<ReflectionView> saveTeacherPart(Long sprintId, Person student, Person teacher, TeacherPart part) {
         TeacherPart clean = validate(part);
-        return sprintRepository.findById(sprintId).map(sprint -> {
+        return liveSprint(sprintId).map(sprint -> {
             SprintReflectionEntity reflection = findOrCreate(sprint, student);
             reflection.setTeacherData(write(clean));
             reflection.setTeacherUpdatedAt(LocalDateTime.now(clock));
@@ -272,7 +283,7 @@ public class SprintRetroService {
      */
     @Transactional(readOnly = true)
     public Optional<List<RosterRow>> roster(Long sprintId) {
-        return sprintRepository.findById(sprintId).map(sprint -> {
+        return liveSprint(sprintId).map(sprint -> {
             Map<Long, SprintReflectionEntity> byPerson = reflectionRepository.findBySprint(sprint).stream()
                     .collect(Collectors.toMap(r -> r.getPerson().getId(), Function.identity(), (a, b) -> a));
             Map<Long, Person> people = new LinkedHashMap<>();
@@ -391,6 +402,19 @@ public class SprintRetroService {
         return clean;
     }
 
+    private static boolean isDeleted(SprintRetroEntity sprint) {
+        return Boolean.TRUE.equals(sprint.getDeleted());
+    }
+
+    /** Every sprint that is not deleted, in date order. */
+    private List<SprintRetroEntity> liveSprints() {
+        return sprintRepository.findAllByOrderByStartDateAscIdAsc().stream().filter(s -> !isDeleted(s)).toList();
+    }
+
+    private Optional<SprintRetroEntity> liveSprint(Long id) {
+        return sprintRepository.findById(id).filter(s -> !isDeleted(s));
+    }
+
     /** The sprints the person can reflect on, in date order. */
     private List<SprintRetroEntity> visibleSprints(Person person) {
         Set<Long> reflected = reflectionRepository.findByPerson(person).stream()
@@ -400,7 +424,7 @@ public class SprintRetroService {
     }
 
     private List<SprintRetroEntity> visibleSprints(Person person, Set<Long> reflected) {
-        List<SprintRetroEntity> all = sprintRepository.findAllByOrderByStartDateAscIdAsc();
+        List<SprintRetroEntity> all = liveSprints();
         if (isTeacher(person)) {
             return all;
         }

@@ -153,7 +153,8 @@ class SprintRetroServiceTest {
         verify(sprintRepository, never()).delete(any());
 
         assertTrue(service.deleteSprint(11L));
-        verify(sprintRepository).delete(sprint2);
+        verify(sprintRepository).save(sprint2);
+        assertFalse(service.deleteSprint(11L));
         when(sprintRepository.findById(99L)).thenReturn(Optional.empty());
         assertFalse(service.deleteSprint(99L));
     }
@@ -313,6 +314,23 @@ class SprintRetroServiceTest {
         when(reflectionRepository.findBySprint(any())).thenReturn(List.of());
 
         assertEquals(List.of("Ava"), service.roster(13L).orElseThrow().stream().map(RosterRow::name).toList());
+    }
+
+    @Test
+    void calendarSyncLeavesADeletedSprintDeletedUntilATeacherAddsItAgain() {
+        LocalDate start = sprint2.getStartDate();
+        CalendarSprint entry = new CalendarSprint("Sprint 2", start.plusDays(7), start.plusDays(25), null);
+        service.deleteSprint(11L);
+
+        List<SprintView> synced = service.syncCalendar(teacher, List.of(entry));
+
+        assertEquals(List.of(10L), synced.stream().map(SprintView::id).toList());
+        assertEquals(List.of(10L), service.sprintsFor(student).stream().map(SprintView::id).toList());
+        assertTrue(service.reflection(11L, student).isEmpty());
+        assertTrue(service.saveStudentPart(11L, student, new StudentPart(Map.of("T01", 3), null)).isEmpty());
+
+        assertEquals(11L, service.createSprint(teacher, "Sprint 2", start, null, null).id());
+        assertEquals(List.of(10L, 11L), service.sprints().stream().map(SprintView::id).toList());
     }
 
     private SprintRetroEntity classSprint(Long id, String name, String course) {

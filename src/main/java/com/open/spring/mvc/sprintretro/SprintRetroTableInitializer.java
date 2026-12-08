@@ -30,7 +30,7 @@ public class SprintRetroTableInitializer {
     private static final Logger logger = LoggerFactory.getLogger(SprintRetroTableInitializer.class);
 
     /** Columns added after the table first shipped; each is added when missing. */
-    static final Map<String, String> LATER_COLUMNS = Map.of("course", "VARCHAR(20)");
+    static final Map<String, String> LATER_COLUMNS = Map.of("course", "VARCHAR(20)", "deleted", "BOOLEAN");
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -52,7 +52,8 @@ public class SprintRetroTableInitializer {
                     + "end_date DATE, "
                     + "course VARCHAR(20), "
                     + "created_by BIGINT, "
-                    + "created_at " + timestamp + " NOT NULL)");
+                    + "created_at " + timestamp + " NOT NULL, "
+                    + "deleted BOOLEAN)");
         } catch (DataAccessException e) {
             logger.warn("Could not create the {} table: {}", TABLE, e.getMessage());
         }

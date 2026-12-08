@@ -54,4 +54,10 @@ public class SprintRetroEntity {
 
     @Column(nullable = false)
     private LocalDateTime createdAt;
+
+    /**
+     * True once a teacher deleted the sprint. The row stays so the school calendar sync does not
+     * add the sprint back; null, as on rows older than the column, means not deleted.
+     */
+    private Boolean deleted;
 }
