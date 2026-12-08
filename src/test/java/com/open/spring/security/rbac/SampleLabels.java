@@ -102,7 +102,6 @@ final class SampleLabels {
             new Label("GET /mvc/assignments", "signed_in", "no rule: the default is authenticated"),
             new Label("GET /mvc/extract/all/person", ADMIN, "extract/** is Admin"),
             new Label("POST /mvc/import/person", ADMIN, "POST import/** is Admin"),
-            new Label("GET /mvc/bank/read", ADMIN, "Admin"),
             new Label("GET /mvc/progress/read", TEACHER_ADMIN, "Teacher, Admin"),
             new Label("GET /mvc/cs-pathway/read", TEACHER_ADMIN, "cs-pathway/** is Teacher, Admin"),
             new Label("GET /mvc/bathroom/hallpass", "signed_in", "bathroom/** is authenticated"),

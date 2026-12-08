@@ -24,8 +24,6 @@ import com.open.spring.mvc.assignments.Assignment;
 import com.open.spring.mvc.assignments.AssignmentJpaRepository;
 import com.open.spring.mvc.assignments.AssignmentSubmissionJPA;
 import com.open.spring.mvc.assignments.AssignmentSyncAccountProvisioner;
-import com.open.spring.mvc.bank.BankJpaRepository;
-import com.open.spring.mvc.bank.BankService;
 import com.open.spring.mvc.bathroom.BathroomQueue;
 import com.open.spring.mvc.bathroom.BathroomQueueJPARepository;
 import com.open.spring.mvc.bathroom.Issue;
@@ -54,10 +52,6 @@ import com.open.spring.mvc.quiz.QuizScore;
 import com.open.spring.mvc.quiz.QuizScoreRepository;
 import com.open.spring.mvc.resume.Resume;
 import com.open.spring.mvc.resume.ResumeJpaRepository;
-import com.open.spring.mvc.rpg.adventure.Adventure;
-import com.open.spring.mvc.rpg.adventure.AdventureJpaRepository;
-import com.open.spring.mvc.rpg.games.Game;
-import com.open.spring.mvc.rpg.games.UnifiedGameRepository;
 import com.open.spring.mvc.stats.Stats;
 import com.open.spring.mvc.stats.StatsRepository; // curators - stats api
 import com.open.spring.mvc.student.StudentQueue;
@@ -83,18 +77,12 @@ public class ModelInit {
     @Autowired IssueJPARepository issueJPARepository;
     @Autowired
     DataSource dataSource;
-    @Autowired
-    AdventureJpaRepository adventureJpaRepository;
-    @Autowired
-    UnifiedGameRepository gameJpaRepository;
     
     @Autowired AssignmentJpaRepository assignmentJpaRepository;
     @Autowired AssignmentSubmissionJPA submissionJPA;
     @Autowired AssignmentSyncAccountProvisioner assignmentSyncAccountProvisioner;
     @Autowired SynergyGradeJpaRepository gradeJpaRepository;
     @Autowired StudentQueueJPARepository studentQueueJPA;
-    @Autowired BankJpaRepository bankJpaRepository;
-    @Autowired BankService bankService;
     
     @Autowired MediaJpaRepository mediaJpaRepository;
     @Autowired GroupsJpaRepository groupsJpaRepository;
@@ -148,37 +136,6 @@ public class ModelInit {
                         // column may already exist; ignore
                     }
 
-                    try {
-                        Iterable<Adventure> all = adventureJpaRepository.findAll();
-                        for (Adventure adv : all) {
-                            if (adv.getDetails() == null || adv.getDetails().trim().isEmpty()) {
-                                String choiceText = adv.getChoiceText();
-                                String answerContent = adv.getAnswerContent();
-                                String rubricCriteria = adv.getRubricCriteria();
-                                String rubricRuid = adv.getRubricRuid();
-                                StringBuilder sb = new StringBuilder();
-                                sb.append('{');
-                                sb.append("\"choiceId\":").append(adv.getChoiceId() == null ? "null" : adv.getChoiceId()).append(',');
-                                sb.append("\"choiceText\":").append(choiceText == null ? "null" : ("\"" + choiceText.replace("\\", "\\\\").replace("\"", "\\\"") + "\"" )).append(',');
-                                sb.append("\"choiceIsCorrect\":").append(adv.getChoiceIsCorrect() == null ? "null" : adv.getChoiceIsCorrect()).append(',');
-                                sb.append("\"answerIsCorrect\":").append(adv.getAnswerIsCorrect() == null ? "null" : adv.getAnswerIsCorrect()).append(',');
-                                sb.append("\"answerContent\":").append(answerContent == null ? "null" : ("\"" + answerContent.replace("\\", "\\\\").replace("\"", "\\\"") + "\"" )).append(',');
-                                sb.append("\"chatScore\":").append(adv.getChatScore() == null ? "null" : adv.getChatScore()).append(',');
-                                sb.append("\"rubricRuid\":").append(rubricRuid == null ? "null" : ("\"" + rubricRuid.replace("\\", "\\\\").replace("\"", "\\\"") + "\"" )).append(',');
-                                sb.append("\"rubricCriteria\":").append(rubricCriteria == null ? "null" : ("\"" + rubricCriteria.replace("\\", "\\\\").replace("\"", "\\\"") + "\"" ));
-                                sb.append('}');
-                                adv.setDetails(sb.toString());
-                                try { adventureJpaRepository.save(adv); } catch (Exception ignored) {}
-                            }
-                        }
-                        System.out.println("Migrated Adventure rows into 'details' JSON where missing");
-                    } catch (Exception ignore) {
-                    }
-
-                    String createGames = buildGamesTableSql(conn);
-                    st.execute(createGames);
-                    System.out.println("Ensured 'games' table exists");
-
                     String createDirectMessageReadState = buildDirectMessageReadStateTableSql(conn);
                     st.execute(createDirectMessageReadState);
                     System.out.println("Ensured 'direct_message_read_state' table exists");
@@ -188,18 +145,6 @@ public class ModelInit {
                     st.execute(createScrapedResult);
                     System.out.println("Ensured 'scraped_result' table exists");
 
-                    try {
-                        long gameCount = 0L;
-                        try { gameCount = gameJpaRepository.count(); } catch (Exception ignore) { gameCount = 0L; }
-                        if (gameCount == 0L) {
-                            Game[] defaults = Game.init();
-                            for (Game g : defaults) {
-                                try { gameJpaRepository.save(g); } catch (Exception ignored) {}
-                            }
-                            System.out.println("Seeded default Game rows via Game.init()");
-                        }
-                    } catch (Throwable t) {
-                    }
                 } catch (SQLException e) {
                     System.err.println("Failed to ensure manual tables: " + e.getMessage());
                 }

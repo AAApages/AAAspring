@@ -477,7 +477,6 @@ public class PersonApiController {
         person.setRoles(new ArrayList<>(List.of(defaultRole.getName())));
 
         // Non-critical feature entities should be created lazily in their own flows.
-        person.setBanks(null);
         person.setTimeEntries(null);
 
         try {

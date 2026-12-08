@@ -34,13 +34,11 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.open.spring.mvc.assignments.AssignmentSubmission;
-import com.open.spring.mvc.bank.Bank;
 import com.open.spring.mvc.bathroom.Tinkle;
 import com.open.spring.mvc.groups.Groups;
 import com.open.spring.mvc.groups.Submitter;
 import com.open.spring.mvc.synergy.SynergyGrade;
 import com.open.spring.mvc.trains.TrainCompany;
-import com.open.spring.mvc.userStocks.userStocksTable;
 
 import io.github.cdimascio.dotenv.Dotenv;
 import jakarta.persistence.FetchType;
@@ -241,17 +239,6 @@ public class Person extends Submitter implements Comparable<Person> {
     @ToString.Exclude
     private Tinkle timeEntries;
 
-    @OneToOne(cascade = CascadeType.ALL, mappedBy = "person")
-    @EqualsAndHashCode.Exclude
-    @ToString.Exclude
-    private Bank banks;
-
-    @OneToOne(cascade = CascadeType.ALL, mappedBy = "person")
-    @JsonIgnore
-    @EqualsAndHashCode.Exclude
-    @ToString.Exclude
-    private userStocksTable user_stocks;
-
     @ManyToMany(mappedBy = "groupMembers")
     @JsonBackReference
     @JsonIgnore
@@ -291,7 +278,6 @@ public class Person extends Submitter implements Comparable<Person> {
 
         this.timeEntries = new Tinkle(this, "");
         // Create a Bank for this person
-        this.banks = new Bank(this);
     }
 
     /**
@@ -326,7 +312,6 @@ public class Person extends Submitter implements Comparable<Person> {
         person.setKasmServerNeeded(kasmServerNeeded);
         person.setPfp(pfp);
         person.setRoles(new ArrayList<>(roleNames));
-        person.setBanks(new Bank(person));
 
         return person;
     }
@@ -505,8 +490,7 @@ public class Person extends Submitter implements Comparable<Person> {
                         Map.entry("sid", envOrDefault(dotenv, "ADMIN_SID", "9999990")),
                         Map.entry("pfp", envOrDefault(dotenv, "ADMIN_PFP", "/images/default.png")),
                         Map.entry("kasmServerNeeded", false),
-                        Map.entry("roles", Arrays.asList("ROLE_USER", "ROLE_STUDENT", "ROLE_TEACHER", "ROLE_ADMIN")),
-                        Map.entry("stocks", "BTC,ETH")),
+                        Map.entry("roles", Arrays.asList("ROLE_USER", "ROLE_STUDENT", "ROLE_TEACHER", "ROLE_ADMIN"))),
                 // Teacher user from .env
                 Map.ofEntries(
                         Map.entry("name", envOrDefault(dotenv, "TEACHER_NAME", "Teacher User")),
@@ -516,8 +500,7 @@ public class Person extends Submitter implements Comparable<Person> {
                         Map.entry("sid", envOrDefault(dotenv, "TEACHER_SID", "9999998")),
                         Map.entry("pfp", envOrDefault(dotenv, "TEACHER_PFP", "/images/default.png")),
                         Map.entry("kasmServerNeeded", true),
-                        Map.entry("roles", Arrays.asList("ROLE_USER", "ROLE_TEACHER")),
-                        Map.entry("stocks", "BTC,ETH")),
+                        Map.entry("roles", Arrays.asList("ROLE_USER", "ROLE_TEACHER"))),
                 // Default user from .env
                 Map.ofEntries(
                         Map.entry("name", envOrDefault(dotenv, "USER_NAME", "Default User")),
@@ -527,8 +510,7 @@ public class Person extends Submitter implements Comparable<Person> {
                         Map.entry("sid", envOrDefault(dotenv, "USER_SID", "9999999")),
                         Map.entry("pfp", envOrDefault(dotenv, "USER_PFP", "/images/default.png")),
                         Map.entry("kasmServerNeeded", true),
-                        Map.entry("roles", Arrays.asList("ROLE_USER", "ROLE_STUDENT")),
-                        Map.entry("stocks", "BTC,ETH")),
+                        Map.entry("roles", Arrays.asList("ROLE_USER", "ROLE_STUDENT"))),
                 // Alexander Graham Bell - hardcoded student user
                 Map.ofEntries(
                         Map.entry("name", "Alexander Graham Bell"),
@@ -538,8 +520,7 @@ public class Person extends Submitter implements Comparable<Person> {
                         Map.entry("sid", "9999991"),
                         Map.entry("pfp", "/images/lex.png"),
                         Map.entry("kasmServerNeeded", false),
-                        Map.entry("roles", Arrays.asList("ROLE_USER", "ROLE_STUDENT")),
-                        Map.entry("stocks", "BTC,ETH")),
+                        Map.entry("roles", Arrays.asList("ROLE_USER", "ROLE_STUDENT"))),
                 // Madam Curie - hardcoded student user
                 Map.ofEntries(
                         Map.entry("name", "Madam Curie"),
@@ -549,8 +530,7 @@ public class Person extends Submitter implements Comparable<Person> {
                         Map.entry("sid", "9999992"),
                         Map.entry("pfp", "/images/madam.png"),
                         Map.entry("kasmServerNeeded", false),
-                        Map.entry("roles", Arrays.asList("ROLE_USER", "ROLE_STUDENT")),
-                        Map.entry("stocks", "BTC,ETH")),
+                        Map.entry("roles", Arrays.asList("ROLE_USER", "ROLE_STUDENT"))),
                 // My user - from .env
                 Map.ofEntries(
                         Map.entry("name", envOrDefault(dotenv, "MY_NAME", "My User")),
@@ -560,8 +540,7 @@ public class Person extends Submitter implements Comparable<Person> {
                         Map.entry("sid", envOrDefault(dotenv, "MY_SID", "9999993")),
                         Map.entry("pfp", "/images/default.png"),
                         Map.entry("kasmServerNeeded", true),
-                        Map.entry("roles", Arrays.asList("ROLE_USER", "ROLE_STUDENT", "ROLE_TEACHER", "ROLE_ADMIN")),
-                        Map.entry("stocks", "BTC,ETH")),
+                        Map.entry("roles", Arrays.asList("ROLE_USER", "ROLE_STUDENT", "ROLE_TEACHER", "ROLE_ADMIN"))),
                 // Alan Turing - hardcoded student user
                 Map.ofEntries(
                         Map.entry("name", "Alan Turing"),
@@ -571,8 +550,7 @@ public class Person extends Submitter implements Comparable<Person> {
                         Map.entry("sid", "9999994"),
                         Map.entry("pfp", "/images/alan.png"),
                         Map.entry("kasmServerNeeded", false),
-                        Map.entry("roles", Arrays.asList("ROLE_USER", "ROLE_STUDENT")),
-                        Map.entry("stocks", "BTC,ETH")));
+                        Map.entry("roles", Arrays.asList("ROLE_USER", "ROLE_STUDENT"))));
         // Iterate over the JSON-like list to create Person objects
         for (Map<String, Object> data : personData) {
             Person person = createPerson(
@@ -584,18 +562,6 @@ public class Person extends Submitter implements Comparable<Person> {
                     (String) data.get("pfp"),
                     (Boolean) data.get("kasmServerNeeded"),
                     (List<String>) data.get("roles"));
-
-            // Create userStocksTable and set the one-to-one relationship
-            userStocksTable stock = new userStocksTable(
-                    null,
-                    (String) data.get("stocks"),
-                    person.getEmail(),
-                    person,
-                    false,
-                    true,
-                    "");
-            stock.setPerson(person); // Set the one-to-one relationship
-            person.setUser_stocks(stock);
 
             people.add(person);
         }
