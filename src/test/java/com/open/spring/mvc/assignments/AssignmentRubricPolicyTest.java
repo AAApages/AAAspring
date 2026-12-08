@@ -17,7 +17,7 @@ import com.sun.net.httpserver.HttpServer;
 class AssignmentRubricPolicyTest {
     @ParameterizedTest
     @ValueSource(doubles = {1, 10, 100})
-    void generatesFourScaledTiersWithSharedGradingPolicy(double points) throws Exception {
+    void generatesSixScaledTiersWithSharedGradingPolicy(double points) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         AtomicReference<String> sentPrompt = new AtomicReference<>();
         AtomicReference<String> reply = new AtomicReference<>(rubric(points));
@@ -37,7 +37,7 @@ class AssignmentRubricPolicyTest {
                     "http://127.0.0.1:" + server.getAddress().getPort() + "/gemini");
             assertEquals(AssignmentRubricService.SCORING_POLICY_VERSION + "\n\n" + rubric(points), service.generateRubric("Loops", "Print a sequence", "Print 1 to 3.", points));
             String prompt = sentPrompt.get();
-            assertTrue(prompt.contains("exactly four tiers"));
+            assertTrue(prompt.contains("exactly six tiers"));
             assertTrue(prompt.contains(AssignmentRubricService.gradingPolicy(points)));
             // Numeric tier headings in the generation request must exactly match the scaled rubric.
             for (String heading : rubric(points).lines().filter(line -> line.startsWith("Score ")).toList()) {
@@ -54,8 +54,8 @@ class AssignmentRubricPolicyTest {
 
     private static String rubric(double points) {
         StringBuilder rubric = new StringBuilder();
-        double[] fractions = {0.9, 0.85, 0.75, 0.55};
-        String[] labels = {"Complete", "Mostly Complete", "Limited", "No Meaningful Attempt"};
+        double[] fractions = {0.9,0.88,0.85,0.77,0.66,0.55};
+        String[] labels = {"High Quality / Exemplar","Complete / Strong Understanding","Mostly Complete / Developing Understanding","Limited / Partial Understanding","Insufficient / Minimal Understanding","No Meaningful Attempt"};
         for (int i = 0; i < fractions.length; i++) {
             String score = java.math.BigDecimal.valueOf(Math.round(points * fractions[i] * 100) / 100.0)
                     .stripTrailingZeros().toPlainString();
