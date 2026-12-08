@@ -23,7 +23,10 @@
     "GET /api/leaderboard/top/{limit}",
     "GET /api/leaderboard/user/{user}",
     "GET /api/leaderboard/user/{user}/game/{gameName}",
+    "GET /api/pausemenu/score/all",
     "GET /api/pausemenu/score/leaderboard",
+    "GET /api/pausemenu/score/user/{user}",
+    "GET /api/pausemenu/score/{id}",
     "GET /api/person/capstones/mentors",
     "POST /api/person/create",
     "POST /api/toolchain/pair",
@@ -44,9 +47,6 @@
     {
       "owner": "misc",
       "requests": [
-        "GET /api/pausemenu/score/all",
-        "GET /api/pausemenu/score/user/{user}",
-        "GET /api/pausemenu/score/{id}",
         "GET /mvc/person/create",
         "POST /mvc/person/create"
       ]
