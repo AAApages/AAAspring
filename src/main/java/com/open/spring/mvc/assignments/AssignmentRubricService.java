@@ -29,7 +29,7 @@ import com.open.spring.mvc.aiconnections.AiHouseModelClient;
 @Service
 public class AssignmentRubricService {
 
-    static final String SCORING_POLICY_VERSION = "AI scoring policy: four-bands-v1";
+    static final String SCORING_POLICY_VERSION = "AI scoring policy: six-bands-v2";
 
     private static final Logger logger = LoggerFactory.getLogger(AssignmentRubricService.class);
     private static final String DEFAULT_GEMINI_API_URL =
@@ -150,16 +150,6 @@ public class AssignmentRubricService {
         return scaledScore(maxScore, 0.9);
     }
 
-    /** Selects a final band after weighting, using unrounded cutoffs and upward ties. */
-    static double finalAiScore(double score, double rubricScale, double points) {
-        var value = java.math.BigDecimal.valueOf(score);
-        var scale = java.math.BigDecimal.valueOf(rubricScale);
-        double fraction = value.compareTo(scale.multiply(java.math.BigDecimal.valueOf(0.875))) >= 0 ? 0.9
-                : value.compareTo(scale.multiply(java.math.BigDecimal.valueOf(0.8))) >= 0 ? 0.85
-                : value.compareTo(scale.multiply(java.math.BigDecimal.valueOf(0.65))) >= 0 ? 0.75 : 0.55;
-        return scaledScore(points, fraction);
-    }
-
     private static double scaledScore(double maxScore, double fraction) {
         return Math.round(maxScore * fraction * 100.0) / 100.0;
     }
@@ -167,18 +157,26 @@ public class AssignmentRubricService {
     /** Shared scoring instructions for rubric generation and submission grading. */
     static String gradingPolicy(double maxScore) {
         return """
-                GRADING POLICY
-                Completed work earns %s (90%% of the maximum), including small mistakes or imperfections when the required understanding is demonstrated. Do not require extra depth, verbosity, polish, advanced techniques, or optional extensions. Accept concise answers and equivalent correct approaches.
-                Mostly complete work with a meaningful error or omission earns %s (85%%). A small amount of meaningful work with substantial requirements missing earns %s (75%%). No meaningful attempt, unchanged starter code, or entirely incorrect work earns %s (55%%).
-                These are the only four final AI scores. For internal assessment, award proportional credit from zero through the 90%% ceiling, including zero for an unattempted hack. The server combines weighted hack scores first, then selects the nearest final band; ties round upward. Do not round individual hacks to the four bands first. Normalized cutoffs are 0.875 for 0.90, 0.80 for 0.85, and 0.65 for 0.75; lower totals become 0.55.
-                Grade only stated requirements; do not invent implied requirements, and do not deduct repeatedly for the same underlying error. Style and documentation affect the score only when explicitly required. Small imperfections alone must not prevent completed work from earning 90%%. Feedback must describe the actual work and meaningful gaps without claiming extra work is required for the top band.
-                """.formatted(formatScore(scaledScore(maxScore, 0.9)), formatScore(scaledScore(maxScore, 0.85)),
-                        formatScore(scaledScore(maxScore, 0.75)), formatScore(scaledScore(maxScore, 0.55)));
+                OCS INTELLIGENCE GRADING POLICY
+                Grade the current supplied submission as evidence of understanding, execution, and meaningful engagement.
+                Final AI grade must be exactly 0.90, 0.88, 0.85, 0.77, 0.66, or 0.55 of assignment points.
+                0.90 High Quality / Exemplar: 100% meaningfully attempted; exceptional understanding and substantially correct execution without meaningful mistakes. Optional extensions, extra polish, or verbosity are not required.
+                0.88 Complete / Strong Understanding: at least 95% attempted; required understanding is demonstrated and small imperfections are acceptable.
+                0.85 Mostly Complete / Developing Understanding: at least 90% attempted; meaningful errors, omissions, or misunderstandings remain.
+                0.77 Limited / Partial Understanding: at least 70% attempted; substantial requirements are missing, incomplete, or incorrect.
+                0.66 Insufficient / Minimal Understanding: at least 50% attempted; significant gaps remain in understanding or execution.
+                0.55 No Meaningful Attempt: less than 50% meaningfully attempted, unchanged starter code, irrelevant work, or entirely incorrect work.
+                Attempt thresholds are minimum eligibility, not guaranteed grades. Correctness and understanding may justify a lower band even when all work was attempted. Do not mechanically average qualitative dimensions.
+                Measure meaningful work attempted separately from correctness. Copying starter code, irrelevant content, or merely entering an answer is not meaningful engagement. Do not infer motivation or persistence from answer length, style, or unavailable history.
+                Retries, feedback requests, and incremental completion are encouraged and must not be penalized. Do not assume previous or later work belongs to the current submission.
+                Use assignment-defined weights unchanged. Do not let strong work in one component hide missing work elsewhere. Recognize equivalent correct solutions and distinguish small errors from fundamental misunderstanding.
+                Grade only stated requirements; do not invent implied requirements or deduct repeatedly for the same underlying error. Engagement is an assessment of supplied evidence, not a claim about personal character or motivation.
+                """;
     }
 
     /**
      * Whether {@code rubric} is an assignment-specific AI rubric that grading can trust: not the
-     * built-in default, marked with the current policy version and all four scaled tiers.
+     * built-in default, marked with the current policy version and all six scaled tiers.
      * Older policies and rubrics on the wrong points scale are regenerated.
      */
     public static boolean isAiRubricReady(String rubric, Double points) {
@@ -187,8 +185,8 @@ public class AssignmentRubricService {
             return false;
         }
         double scale = maxScore(points);
-        var expected = new java.util.ArrayList<>(List.of(scaledScore(scale, 0.9), scaledScore(scale, 0.85),
-                scaledScore(scale, 0.75), scaledScore(scale, 0.55)));
+        var expected = new java.util.ArrayList<>(AiRubricAssessment.BANDS.stream()
+                .map(band -> scaledScore(scale, band)).toList());
         Matcher matcher = TIER_SCORE.matcher(rubric);
         while (matcher.find()) {
             double tier = Double.parseDouble(matcher.group(1));
@@ -326,7 +324,7 @@ public class AssignmentRubricService {
         String hackWeighting = "";
         if (!hacks.isEmpty()) {
             StringBuilder weights = new StringBuilder(
-                    "\nThis assignment's hacks are weighted; the server computes a weighted average, then selects one of the four final bands:\n");
+                    "\nThis assignment's hacks are weighted; Spring calculates attempted and earned totals, while the model proposes one of the six eligible bands:\n");
             double total = hacks.stream().mapToDouble(HackWeight::weight).sum();
             for (HackWeight hack : hacks) {
                 weights.append(" ").append(hack.hack()).append(": ")
@@ -335,45 +333,28 @@ public class AssignmentRubricService {
             weights.append("Each tier's indicators must cover every hack, with emphasis in proportion to its weight.\n");
             hackWeighting = weights.toString();
         }
+        String[] labels = {"High Quality / Exemplar", "Complete / Strong Understanding",
+                "Mostly Complete / Developing Understanding", "Limited / Partial Understanding",
+                "Insufficient / Minimal Understanding", "No Meaningful Attempt"};
+        StringBuilder tiers = new StringBuilder();
+        for (int i = 0; i < labels.length; i++) {
+            tiers.append("Score ").append(formatScore(scaledScore(maxScore, AiRubricAssessment.BANDS.get(i))))
+                    .append(" — ").append(labels[i]).append("\n<Assignment-specific criteria for this band>\n\n");
+        }
         return """
-                You are writing a grading rubric for a student assignment. Base the rubric on the ACTUAL assignment content below — be specific to what this assignment asks for, not generic.
-
-                ASSIGNMENT NAME: %s
-                ASSIGNMENT DESCRIPTION: %s
-                ASSIGNMENT MAXIMUM SCORE: %s
+                Write an assignment-specific rubric with exactly six tiers. Ground each tier in stated requirements.
+                Assignment: %s
+                Description: %s
+                Maximum points: %s
                 %s
-
                 ASSIGNMENT PAGE CONTENT:
                 %s
-
-                Write an assignment-specific rubric with exactly four tiers at the numeric scores below: 90%%, 85%%, 75%%, and 55%% of the assignment maximum, rounded to two decimal places. Use the assignment's units. Full marks remain available to the teacher. Replace each description with specifics grounded in stated requirements.
-
                 %s
-
-                Score %s — Complete
-                <Describe completed work demonstrating the required understanding. Small mistakes are acceptable; no optional extensions, extra polish, or verbosity are required.>
-
-                Score %s — Mostly Complete
-                <Describe mostly complete work with a meaningful error or omission. Distinguish it from small imperfections that qualify for the top tier.>
-
-                Score %s — Limited
-                <Describe a small amount of meaningful work, with substantial requirements missing or incorrect.>
-
-                Score %s — No Meaningful Attempt
-                <Describe unchanged starter code, entirely incorrect work, or no meaningful attempt. This is the lowest final band, not a reason to invent grades for inaccessible content.>
-
-                Return ONLY the rubric text in the structure above — no preamble, no JSON, no markdown code fences.
-                """.formatted(
-                assignmentName == null ? "" : assignmentName,
-                description == null ? "" : description,
-                formatScore(maxScore),
-                hackWeighting,
-                limitPageContent(pageContent),
-                gradingPolicy(maxScore),
-                formatScore(aiTopScore(maxScore)),
-                formatScore(scaledScore(maxScore, 0.85)),
-                formatScore(scaledScore(maxScore, 0.75)),
-                formatScore(scaledScore(maxScore, 0.55)));
+                Use these exact scaled headings, filling in criteria for each band. No new criteria or extra tiers.
+                %s
+                Return only rubric text; no JSON, preamble, or code fences.
+                """.formatted(assignmentName == null ? "" : assignmentName, description == null ? "" : description,
+                        formatScore(maxScore), hackWeighting, limitPageContent(pageContent), gradingPolicy(maxScore), tiers);
     }
 
     private String limitPageContent(String pageContent) {
