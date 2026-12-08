@@ -40,19 +40,25 @@ import lombok.Setter;
 @NoArgsConstructor
 public class Assignment {
     public static final String DEFAULT_AI_RUBRIC = """
-Score 0.9 — Complete
-Completed work demonstrates the required understanding. Small mistakes or imperfections are acceptable. Concise answers and equivalent correct approaches qualify without optional extensions, extra polish, or verbosity.
+Score 0.90 — High Quality / Exemplar
+All weighted work meaningfully attempted; exceptional understanding and substantially correct execution without meaningful mistakes. Optional extensions are not required.
 
-Score 0.85 — Mostly Complete
-Most work is complete, with a meaningful error or omission. Distinguish these gaps from small imperfections that still qualify for 0.9.
+Score 0.88 — Complete / Strong Understanding
+At least 95% attempted; required understanding demonstrated with small imperfections allowed.
 
-Score 0.75 — Limited
-A small amount of meaningful work is present, but substantial requirements are missing or incorrect.
+Score 0.85 — Mostly Complete / Developing Understanding
+At least 90% attempted; meaningful errors or omissions remain.
+
+Score 0.77 — Limited / Partial Understanding
+At least 70% attempted; substantial work is missing, incomplete, or incorrect.
+
+Score 0.66 — Insufficient / Minimal Understanding
+At least 50% attempted; significant gaps in understanding or execution.
 
 Score 0.55 — No Meaningful Attempt
-The work is unchanged starter code, entirely incorrect, or does not meaningfully attempt the requirements. This is the lowest final AI grade for work that can be evaluated; inaccessible content and provider failures remain ungraded.
+Less than 50% meaningfully attempted, unchanged starter code, irrelevant work, or entirely incorrect work.
 
-Only these four final scores are permitted. The server weights proportional internal scores before selecting the nearest band, with ties upward. Do not round individual hacks first or deduct repeatedly for one underlying error.
+Attempt thresholds limit eligibility; they do not guarantee a band. Use correctness and understanding to select a lower band when warranted. Evaluate the current supplied work, respect assignment weights, encourage retries, and never infer motivation from length or style.
             """;
 
     @Id

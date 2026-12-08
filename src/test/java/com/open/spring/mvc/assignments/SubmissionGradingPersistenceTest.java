@@ -198,9 +198,7 @@ class SubmissionGradingPersistenceTest {
         when(keys.credential(hop.getId(), groq)).thenReturn(java.util.Optional.of("fake-groq"));
         when(client.generate(eq(gemini), eq("fake-gemini"), anyString(), eq(2)))
             .thenThrow(new com.open.spring.mvc.aiconnections.AiProviderFailure(true, "quota", 402));
-        when(client.generate(eq(groq), eq("fake-groq"), anyString(), eq(2))).thenReturn("""
-            {"score":0.81,"quality":3,"feedback":"Mostly complete with a meaningful omission.",
-             "hacks":[{"hack":"Hack #1","score":0.9},{"hack":"Hack #2","score":0.675}]}""");
+        when(client.generate(eq(groq), eq("fake-groq"), anyString(), eq(2))).thenReturn(SixBandGradingFixtures.twoHacks());
         var router = new com.open.spring.mvc.aiconnections.AiGradingRouter(keys, client, house, "", "");
         var realGrader = new AssignmentAiGradingService(new ObjectMapper(),
             mock(com.open.spring.mvc.S3uploads.FileHandler.class), router, "https://example.test", "", "");
@@ -211,7 +209,9 @@ class SubmissionGradingPersistenceTest {
             gradingService.recordAiGrade(work.getId(), work.getRevision(), result).outcome());
         assertEquals(0.85, fresh().getGrade());
         assertEquals(0.85, fresh().getAiGrade());
-        assertTrue(fresh().getFeedback().contains("meaningful omission"));
+        assertTrue(fresh().getFeedback().contains("Weighted Work Attempted: 100.0%"));
+        assertTrue(fresh().getFeedback().contains("Weighted Score: 81.0%"));
+        assertTrue(fresh().getFeedback().contains("Understanding:"));
         assertTrue(fresh().getAiSummary().contains("Hack #1"));
         assertEquals("Completed student work", fresh().getContent().get("text"));
     }

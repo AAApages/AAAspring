@@ -141,30 +141,61 @@ A grader can also act on the new revision without a petition: give a new grade, 
 
 ## AI scoring policy
 
-Successful AI grades use exactly four final bands, scaled to assignment points and
-rounded to two decimal places: **90%** for completed work (small imperfections are
-acceptable), **85%** for mostly complete work with a meaningful error or omission,
-**75%** for a small amount of meaningful work, and **55%** for no meaningful attempt,
-unchanged starter code, or entirely incorrect work. Optional enhancements, polish,
-and extra length are not required for 90%. Do not invent requirements or penalize
-one underlying error repeatedly. Manual grades retain their existing full range.
+The six final AI bands are **0.90, 0.88, 0.85, 0.77, 0.66, and 0.55**, scaled to
+assignment points and rounded to two decimal places. They replace four-band rounding.
 
-The shared grader validates proportional internal scores from zero through 90%.
-For weighted assignments it aggregates every required hack using the existing
-weights, without rounding individual hacks to bands. It then selects the nearest
-final band: normalized totals >=0.875 become 0.90, >=0.80 become 0.85, >=0.65 become
-0.75, and lower totals become 0.55. Ties round upward. Unweighted assignments use
-the same final mapping. Hack breakdowns report internal scores; the saved final
-grade is always one of the four bands. Invalid provider output, missing hack scores,
-and inaccessible content remain failures or ungradable, never fabricated 55% grades.
-Quality 5 remains reserved for the separate batch review.
+| Band | Meaning | Minimum meaningful work attempted |
+| --- | --- | --- |
+| 0.90 | Exemplar: exceptional understanding and execution, without meaningful mistakes; no optional extensions required | 100% |
+| 0.88 | Complete: required understanding demonstrated; small imperfections allowed | 95% |
+| 0.85 | Mostly complete: meaningful errors or omissions remain | 90% |
+| 0.77 | Partial understanding: substantial requirements incomplete or incorrect | 70% |
+| 0.66 | Minimal understanding: significant gaps remain | 50% |
+| 0.55 | No meaningful attempt, unchanged starter code, irrelevant or entirely incorrect work | No minimum |
 
-`AssignmentRubricService.gradingPolicy` supplies the instructions to rubric
-generation and grading. Generated rubrics carry `AI scoring policy: four-bands-v1`;
-older rubrics, including ones already capped at 90%, refresh through the existing
-generation flow. Until then, grading uses the updated default rubric. Deployment
-does not enqueue historical grades or change instructor overrides. No schema,
-environment, or API changes are required for this scoring update.
+Attempt thresholds cap eligibility; they do not guarantee a grade. Even 100% attempted
+work can receive 0.55 when entirely incorrect. Correctness is measured against the full
+requirements, not the 90% final-grade ceiling. Retries and incremental completion are
+encouraged, and length or writing style is not evidence of commitment or motivation.
+
+One model request returns a proposed normalized `grade`, `components` (exact server-owned
+`component` identifiers plus `attempted` and `earned` fractions from 0 to 1), and concise
+`understanding`, `execution`, `engagement`, `rationale`, and `nextStep` text. Each text field
+is required and limited to 240 characters. The legacy score/quality/feedback provider
+contract is no longer accepted. This is an internal provider-contract change; public
+submission API shapes remain unchanged.
+
+`AiRubricAssessment` rejects missing/duplicate/unknown components, invalid fractions,
+earned work exceeding attempted work, unsupported grades, and ineligible bands. It
+calculates weighted attempted/earned percentages using only assignment-owned weights.
+For an assignment without component weights, one `Assignment` component represents 100%;
+no MCQ/FRQ/code weights are invented. Eligibility is checked before display rounding.
+Malformed configured weights leave work ungraded rather than redistributing its weight.
+
+Component assessments are explicitly labeled AI judgments, **not verified test results**.
+Spring computes totals but does not claim deterministic MCQ/code correctness. Trusted
+objective evidence orchestration and analytics-based effort scoring are future work.
+The existing AI summary/feedback fields retain the two percentages, final normalized
+band, all qualitative assessments, next learning step, and component assessments.
+Existing AI-quality ratings remain 2–4, derived from the selected band.
+
+Generated rubrics carry `AI scoring policy: six-bands-v2` and require all six scaled
+tiers. Old rubrics refresh in existing grading flows, with the current default used
+until ready. Deployment does not bulk-regrade history or replace manual overrides.
+Existing revision and closure guards protect every grade write.
+
+Groq response budgets account for the expanded output: normal `512 + 96 × components`,
+compact `384 + 48 × components`, with at least one component and the existing 800-token
+ceiling. If compact output cannot fit, Groq is skipped and operational fallback continues.
+Explicit truncation remains a failure. No provider response may omit required assessments.
+
+An explicitly versioned Gist URL is fetched at that exact revision; a missing revision
+never falls back to latest. Legacy unversioned URLs retain latest-content behavior, so
+their submitted-time content cannot be guaranteed. Capturing immutable revisions for
+new submissions is a separate follow-up. No cross-revision evidence or analytics is added.
+
+No database migration, public API change, new required environment variable, Pages
+frontend change, or overnight-hours change is needed for this update.
 
 ## Night grading
 

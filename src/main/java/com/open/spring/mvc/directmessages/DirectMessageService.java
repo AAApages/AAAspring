@@ -175,6 +175,9 @@ public class DirectMessageService {
 
         // Posting in a conversation means the sender has caught up on it.
         advanceReadMarker(conversation, sender, message.getId());
+        // And that they stopped typing: pages drop the sender's "typing" when the message arrives, so the
+        // throttle forgets them too, and typing the next message shows at once.
+        lastTypingSignal.remove(typingKey(conversation, sender));
 
         messagingTemplate.convertAndSend(DM_TOPIC_PREFIX + conversation.getId(), event);
 
@@ -430,7 +433,7 @@ public class DirectMessageService {
     public boolean typing(DirectMessageConversation conversation, Person person) {
         long now = clock.millis();
         boolean[] allowed = {false};
-        lastTypingSignal.compute(conversation.getId() + ":" + person.getId(), (key, last) -> {
+        lastTypingSignal.compute(typingKey(conversation, person), (key, last) -> {
             if (last == null || now - last >= TYPING_THROTTLE_MILLIS) {
                 allowed[0] = true;
                 return now;
@@ -444,6 +447,24 @@ public class DirectMessageService {
         broadcastStatus(conversation, DirectMessageStatusEvent.typing(
                 conversation.getId(), person.getUid(), person.getName()));
         return true;
+    }
+
+    /**
+     * Tells the others that {@code person} stopped typing: cleared the box or went idle. Only a typing signal
+     * that went out has a stop to send, so a stop with nothing before it is dropped. It forgets that signal,
+     * so typing again shows at once. Returns whether this one was broadcast.
+     */
+    public boolean stoppedTyping(DirectMessageConversation conversation, Person person) {
+        if (lastTypingSignal.remove(typingKey(conversation, person)) == null) {
+            return false;
+        }
+        broadcastStatus(conversation, DirectMessageStatusEvent.stoppedTyping(
+                conversation.getId(), person.getUid(), person.getName()));
+        return true;
+    }
+
+    private static String typingKey(DirectMessageConversation conversation, Person person) {
+        return conversation.getId() + ":" + person.getId();
     }
 
     /** Keeps the throttle map from growing forever: drops stale entries once it is large. */

@@ -526,13 +526,17 @@ class AssignmentsApiControllerCreatorTest {
     @Nested
     class RegradeService {
         private static final String READY_RUBRIC = AssignmentRubricService.SCORING_POLICY_VERSION + "\n" + """
-                Score 0.9 — Complete
+                Score 0.9 — Exemplar
+
+                Score 0.88 — Complete
                 Completed work; small imperfections are acceptable.
 
                 Score 0.85 — Mostly Complete
                 A meaningful omission.
 
-                **Score 0.75 — Limited**
+                **Score 0.77 — Limited**
+
+                Score 0.66 — Insufficient
                 A small amount of work.
 
                 Score 0.55 — No Meaningful Attempt
