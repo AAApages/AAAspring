@@ -37,7 +37,8 @@ public final class CallIdentity {
     /**
      * The name a room display (a classroom TV a teacher signed in, CallTokenService.displayFor) has
      * inside Galène: the same HMAC over "calls-display:" + that teacher's uid. It is never the
-     * teacher's own identity, so Spring can always tell the display from the person.
+     * teacher's own identity, so Spring can always tell the display from the person, and no uid's
+     * identity is ever a display's: "calls:" and "calls-display:" differ at their sixth character.
      */
     public static String ofDisplay(String uid, String secret) {
         return hmac("calls-display:" + uid, secret);

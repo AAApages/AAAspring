@@ -49,4 +49,14 @@ class CallIdentityTest {
         assertEquals("NHY5l1y4K5EtcarxS2XRk2", CallIdentity.ofDisplay("mort", SECRET));
         assertNotEquals(CallIdentity.of("mort", SECRET), CallIdentity.ofDisplay("mort", SECRET));
     }
+
+    @Test
+    void noUidGivesARoomDisplaysIdentity() {
+        // A display is never a person in the call (CallConnectionService), so a uid that hashed to a
+        // display's identity would join unseen. "calls:" and "calls-display:" differ at their sixth
+        // character, so none can; these uids try to line the two up.
+        for (String uid : new String[] {"-display:mort", "display:mort", "calls-display:mort", ":mort"}) {
+            assertNotEquals(CallIdentity.ofDisplay("mort", SECRET), CallIdentity.of(uid, SECRET), uid);
+        }
+    }
 }

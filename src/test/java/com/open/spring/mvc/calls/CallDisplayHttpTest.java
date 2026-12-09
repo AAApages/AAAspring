@@ -4,11 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -176,6 +179,23 @@ class CallDisplayHttpTest {
         // Someone else's share isn't on it, so nothing changes.
         act(teacher, "/participants/" + graceId + "/hide").andExpect(status().isNoContent());
         assertEquals(adaId, store.presence.shown(roomName));
+
+        act(teacher, "/participants/" + adaId + "/hide").andExpect(status().isNoContent());
+
+        assertNull(store.presence.shown(roomName));
+        assertEquals(false, onDisplay(adaId));
+    }
+
+    @Test
+    void takingAShareOffAgainHandsThePagesTheListAgain() throws Exception {
+        connected("c-ada", "ada");
+        act(teacher, "/participants/" + adaId + "/show").andExpect(status().isNoContent());
+        // The list didn't reach the pages (Spring's connection to Galène dropped just then), so the
+        // TV may still show Ada's screen, and the teacher presses again.
+        when(store.galene.publish(eq(roomName), any())).thenReturn(false);
+        act(teacher, "/participants/" + adaId + "/hide").andExpect(status().isNoContent());
+        clearInvocations(store.galene);
+        when(store.galene.publish(eq(roomName), any())).thenReturn(true);
 
         act(teacher, "/participants/" + adaId + "/hide").andExpect(status().isNoContent());
 

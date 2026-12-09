@@ -118,9 +118,17 @@ public class CallPresence {
         return displays.contains(identity);
     }
 
-    /** A moderator put this person's shared screen on the room's display, in place of anyone's before. */
-    public synchronized void show(String room, String identity) {
+    /**
+     * A moderator put this person's shared screen on the room's display, in place of anyone's before:
+     * true when they are connected. It checks and picks in one step, so a pick that comes just as the
+     * call ends (clear) isn't kept for the room's next call.
+     */
+    public synchronized boolean showIfPresent(String room, String identity) {
+        if (!isPresent(room, identity)) {
+            return false;
+        }
         shown.put(room, identity);
+        return true;
     }
 
     /** Takes this person's shared screen off the room's display: true when it was the one on it. */

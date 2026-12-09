@@ -90,19 +90,20 @@ public class CallModerationService {
      */
     public void show(Person moderator, long callId, String identity) {
         String room = roomFor(moderator, callId).getRoomName();
-        if (!presence.isPresent(room, identity)) {
+        if (!presence.showIfPresent(room, identity)) {
             throw new CallException(HttpStatus.NOT_FOUND, "PARTICIPANT_NOT_FOUND");
         }
-        presence.show(room, identity);
         directory.publish(room);
     }
 
-    /** Takes this person's shared screen off the room's display, if it is the one on it. */
+    /**
+     * Takes this person's shared screen off the room's display, if it is the one on it. The room's
+     * list goes out either way, so pressing again repairs a list that didn't reach the pages.
+     */
     public void hide(Person moderator, long callId, String identity) {
         String room = roomFor(moderator, callId).getRoomName();
-        if (presence.hide(room, identity)) {
-            directory.publish(room);
-        }
+        presence.hide(room, identity);
+        directory.publish(room);
     }
 
     /** Everyone in the room is sent out with ENDED, and the call ends. */

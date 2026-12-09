@@ -138,8 +138,10 @@ class CallPresenceTest {
 
     @Test
     void theDisplayShowsOnePersonsShareUntilAModeratorChangesItOrTheCallEnds() {
-        presence.show("room-1", "id-ada");
-        presence.show("room-1", "id-niko");
+        presence.joined("room-1", "c1", ADA);
+        presence.joined("room-1", "c2", NIKO);
+        assertTrue(presence.showIfPresent("room-1", "id-ada"));
+        assertTrue(presence.showIfPresent("room-1", "id-niko"));
         assertEquals("id-niko", presence.shown("room-1"));
         assertNull(presence.shown("room-2"));
 
@@ -148,8 +150,20 @@ class CallPresenceTest {
         assertTrue(presence.hide("room-1", "id-niko"));
         assertNull(presence.shown("room-1"));
 
-        presence.show("room-1", "id-ada");
+        presence.showIfPresent("room-1", "id-ada");
         presence.clear("room-1");
+        assertNull(presence.shown("room-1"));
+    }
+
+    @Test
+    void aPickIsKeptOnlyForSomeoneInTheCall() {
+        assertFalse(presence.showIfPresent("room-1", "id-ada"), "Ada isn't connected");
+        assertNull(presence.shown("room-1"));
+
+        // A pick that comes just after the call ended isn't kept for the room's next call.
+        presence.joined("room-1", "c1", ADA);
+        presence.clear("room-1");
+        assertFalse(presence.showIfPresent("room-1", "id-ada"));
         assertNull(presence.shown("room-1"));
     }
 }
