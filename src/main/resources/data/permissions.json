@@ -35,6 +35,8 @@
     "GET /api/ui-builder/published",
     "GET /api/ui-builder/published/{slug}",
     "POST /authenticate",
+    "GET /mvc/person/create",
+    "POST /mvc/person/create",
     "GET /mvc/person/reset",
     "GET /mvc/person/reset/check",
     "POST /mvc/person/reset/check",
@@ -43,15 +45,7 @@
     "POST /mvc/person/reset/start",
     "POST /run/java"
   ],
-  "legacy_open": [
-    {
-      "owner": "misc",
-      "requests": [
-        "GET /mvc/person/create",
-        "POST /mvc/person/create"
-      ]
-    }
-  ],
+  "legacy_open": [],
   "paths": {
     "/admin": { "GET": "signed_in" },
     "/api": { "GET": "member", "POST": "member", "PUT": "member", "PATCH": "member", "DELETE": "member" },
