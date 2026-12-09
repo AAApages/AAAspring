@@ -561,7 +561,7 @@ public class Person extends Submitter implements Comparable<Person> {
                     (String) data.get("sid"),
                     (String) data.get("pfp"),
                     (Boolean) data.get("kasmServerNeeded"),
-                    (List<String>) data.get("roles"));
+                    ((List<?>) data.get("roles")).stream().map(String.class::cast).toList());
 
             people.add(person);
         }
