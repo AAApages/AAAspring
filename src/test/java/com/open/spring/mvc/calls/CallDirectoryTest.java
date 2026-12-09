@@ -52,9 +52,9 @@ class CallDirectoryTest {
 
         Map<String, Object> people = published();
         assertEquals(2, people.size());
-        assertEquals(Map.of("name", "Ada Lovelace", "roles", List.of("ROLE_STUDENT"), "paused", false),
+        assertEquals(Map.of("name", "Ada Lovelace", "roles", List.of("ROLE_STUDENT"), "paused", false, "onDisplay", false),
                 people.get(CallTestStore.identityOf("ada")));
-        assertEquals(Map.of("name", "Mr. Mortensen", "roles", List.of("ROLE_TEACHER"), "paused", false),
+        assertEquals(Map.of("name", "Mr. Mortensen", "roles", List.of("ROLE_TEACHER"), "paused", false, "onDisplay", false),
                 people.get(CallTestStore.identityOf("mort")));
     }
 
@@ -65,7 +65,7 @@ class CallDirectoryTest {
 
         store.directory.publish(ROOM);
 
-        assertEquals(Map.of("name", "Niko", "roles", List.of("ROLE_STUDENT"), "paused", true),
+        assertEquals(Map.of("name", "Niko", "roles", List.of("ROLE_STUDENT"), "paused", true, "onDisplay", false),
                 published().get(CallTestStore.identityOf("niko")));
     }
 
@@ -84,6 +84,19 @@ class CallDirectoryTest {
 
         store.directory.publish(ROOM);
 
-        assertEquals(Set.of("name", "roles", "paused"), ((Map<?, ?>) published().get(CallTestStore.identityOf("ada"))).keySet());
+        assertEquals(Set.of("name", "roles", "paused", "onDisplay"), ((Map<?, ?>) published().get(CallTestStore.identityOf("ada"))).keySet());
+    }
+
+    @Test
+    void theShareAModeratorPutOnTheDisplayIsMarked() {
+        store.presence.joined(ROOM, "c1", participant("ada", "ROLE_STUDENT"));
+        store.presence.joined(ROOM, "c2", participant("niko", "ROLE_STUDENT"));
+        store.presence.show(ROOM, CallTestStore.identityOf("niko"));
+
+        store.directory.publish(ROOM);
+
+        Map<String, Object> people = published();
+        assertEquals(false, ((Map<?, ?>) people.get(CallTestStore.identityOf("ada"))).get("onDisplay"));
+        assertEquals(true, ((Map<?, ?>) people.get(CallTestStore.identityOf("niko"))).get("onDisplay"));
     }
 }

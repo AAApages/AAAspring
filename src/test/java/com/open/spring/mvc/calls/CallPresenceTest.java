@@ -126,4 +126,30 @@ class CallPresenceTest {
         assertEquals(Set.of("id-ada"), presence.removed("room-1"));
         assertTrue(presence.removed("room-2").isEmpty());
     }
+
+    @Test
+    void aDisplaysPassIsRememberedApartFromPeoplesPasses() {
+        presence.rememberDisplay("id-display");
+
+        assertTrue(presence.isDisplay("id-display"));
+        assertFalse(presence.isDisplay("id-ada"));
+        assertNull(presence.holderOf("id-display"));
+    }
+
+    @Test
+    void theDisplayShowsOnePersonsShareUntilAModeratorChangesItOrTheCallEnds() {
+        presence.show("room-1", "id-ada");
+        presence.show("room-1", "id-niko");
+        assertEquals("id-niko", presence.shown("room-1"));
+        assertNull(presence.shown("room-2"));
+
+        assertFalse(presence.hide("room-1", "id-ada"), "Ada's share wasn't on it");
+        assertEquals("id-niko", presence.shown("room-1"));
+        assertTrue(presence.hide("room-1", "id-niko"));
+        assertNull(presence.shown("room-1"));
+
+        presence.show("room-1", "id-ada");
+        presence.clear("room-1");
+        assertNull(presence.shown("room-1"));
+    }
 }

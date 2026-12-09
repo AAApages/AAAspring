@@ -66,4 +66,13 @@ public final class GaleneTokens {
             throw new CallException(HttpStatus.SERVICE_UNAVAILABLE, "MEDIA_UNAVAILABLE");
         }
     }
+
+    /**
+     * A room display's pass: no permissions at all, Galène's "observe" level (group/description.go).
+     * It may join and receive, but Galène aborts anything it offers to send (an offer needs
+     * "present") and refuses its chat messages (they need "message").
+     */
+    public static String watch(CallsProperties properties, String identity, String room) {
+        return sign(properties, identity, room, List.of());
+    }
 }

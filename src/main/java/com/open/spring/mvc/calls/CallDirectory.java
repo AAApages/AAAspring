@@ -11,7 +11,9 @@ import com.open.spring.mvc.person.PersonJpaRepository;
 /**
  * The room's people, which Spring hands every page in the room through Galène, as the room's group
  * data: only its operator (Spring) can set that. Each person, by identity, has their name, the
- * roles the rules name, and whether a moderator paused them. Galène itself names a person only by
+ * roles the rules name, whether a moderator paused them, and whether a moderator put their shared
+ * screen on the room's display (onDisplay). A display isn't a person, so it is never listed.
+ * Galène itself names a person only by
  * identity, so pages read names and labels from this list and never from what a browser says about
  * itself. People a moderator paused stay on the list while they wait in the lobby, so a moderator
  * can resume or remove them. Uids stay in Spring.
@@ -37,16 +39,18 @@ public class CallDirectory {
     /** Sends the room's list to every page in it. Spring not being in the room is fine: it sends the list when it joins. */
     public void publish(String room) {
         Map<String, Object> list = new LinkedHashMap<>();
-        presence.present(room).forEach(participant -> list.put(participant.identity(), entry(participant, false)));
-        supervisor.held(room).forEach(participant -> list.put(participant.identity(), entry(participant, true)));
+        String shown = presence.shown(room);
+        presence.present(room).forEach(participant -> list.put(participant.identity(), entry(participant, false, shown)));
+        supervisor.held(room).forEach(participant -> list.put(participant.identity(), entry(participant, true, shown)));
         moderators.publish(room, list);
     }
 
-    private Map<String, Object> entry(CallParticipant participant, boolean paused) {
+    private Map<String, Object> entry(CallParticipant participant, boolean paused, String shown) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", nameOf(participant.uid()));
         entry.put("roles", CallPolicy.namedRoles(policy, participant.roles()));
         entry.put("paused", paused);
+        entry.put("onDisplay", participant.identity().equals(shown));
         return entry;
     }
 

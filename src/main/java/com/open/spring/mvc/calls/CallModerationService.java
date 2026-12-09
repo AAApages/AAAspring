@@ -8,7 +8,7 @@ import com.open.spring.mvc.person.Person;
 /**
  * What a moderator (a role in calls.policy.moderator-roles) can do in a call, through Spring's
  * connection to the room: pause someone, which sends them to the lobby until a moderator resumes
- * them; remove them; or end the call. Galène can't take back a pass, so a pause or removal is kept
+ * them; remove them; pick whose shared screen the room's display shows; or end the call. Galène can't take back a pass, so a pause or removal is kept
  * first, and Spring sends out anyone who joins with an old pass while it lasts (CallConnectionService).
  */
 @Service
@@ -80,6 +80,28 @@ public class CallModerationService {
         directory.publish(room);
         if (!sentOut) {
             throw new CallException(HttpStatus.SERVICE_UNAVAILABLE, "MEDIA_UNAVAILABLE");
+        }
+    }
+
+    /**
+     * Puts this person's shared screen on the room's display, in place of anyone's before: 404
+     * PARTICIPANT_NOT_FOUND unless they are connected. The display shows it whenever they share,
+     * until a moderator changes it or the call ends; nothing reaches the display until one picks.
+     */
+    public void show(Person moderator, long callId, String identity) {
+        String room = roomFor(moderator, callId).getRoomName();
+        if (!presence.isPresent(room, identity)) {
+            throw new CallException(HttpStatus.NOT_FOUND, "PARTICIPANT_NOT_FOUND");
+        }
+        presence.show(room, identity);
+        directory.publish(room);
+    }
+
+    /** Takes this person's shared screen off the room's display, if it is the one on it. */
+    public void hide(Person moderator, long callId, String identity) {
+        String room = roomFor(moderator, callId).getRoomName();
+        if (presence.hide(room, identity)) {
+            directory.publish(room);
         }
     }
 

@@ -123,4 +123,14 @@ class GaleneTokensTest {
         properties.getGalene().setGroup("");
         assertEquals(false, properties.getGalene().isConfigured());
     }
+
+    @Test
+    void aDisplaysPassMayOnlyReceive() {
+        Claims claims = parse(GaleneTokens.watch(properties, "ident-display", "room-uuid"), KEY).getPayload();
+
+        assertEquals("ident-display", claims.getSubject());
+        assertEquals(Set.of("https://galene.example.test/group/ocs/room-uuid/"), claims.getAudience());
+        // No "present" (send) and no "message" (chat): Galene's "observe" level.
+        assertEquals(List.of(), claims.get("permissions"));
+    }
 }
