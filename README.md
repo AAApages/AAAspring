@@ -223,11 +223,12 @@ PUSH_VAPID_PRIVATE_KEY=
 # The PUSH subject mailto should be in application properties to avoid errors, override can be shown here and commented out
 PUSH_VAPID_SUBJECT=mailto:admin@opencodingsociety.com
 
-# Video Galène, an open source video call server under the MIT license
-# The URL should be in application.properties to avoid errors, override can be shown here and commented out
-GALENE_URL=http://127.0.0.1:8443
-# How do we get a GALENE Key?
-GALENE_KEY=<key> 
+# Video calls (optional), on a Galène server (MIT). Calls are off without these.
+# Setup: docs/calls-deployment.md. Make the key with:
+#   openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
+# GALENE_URL=https://galene.opencodingsociety.com
+# GALENE_KEY=
+# GALENE_TURN=<public IP>:1194
 # calls.enabled=true
 ```
 
