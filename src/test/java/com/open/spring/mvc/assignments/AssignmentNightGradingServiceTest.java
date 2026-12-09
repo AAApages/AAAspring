@@ -34,7 +34,6 @@ import org.springframework.security.core.userdetails.UserDetails;
 
 import com.open.spring.mvc.aiconnections.AiHouseModelClient;
 import com.open.spring.mvc.aiconnections.AiHouseSettingsRepository;
-import com.open.spring.mvc.aiconnections.AiKeyCipher;
 import com.open.spring.mvc.aiconnections.AiProviderFailure;
 import com.open.spring.mvc.person.Person;
 import com.open.spring.mvc.person.PersonJpaRepository;
@@ -75,8 +74,7 @@ class AssignmentNightGradingServiceTest {
 
     private static AiHouseSettingsRepository.HouseSettings houseSettings() {
         return new AiHouseSettingsRepository.HouseSettings(true, "22:00", "06:00", "America/Los_Angeles",
-                AiHouseSettingsRepository.Preset.CUSTOM, "http://gpu.test/v1", "qwen", "gemma", 900, false,
-                Map.of(), null, null);
+                "http://gpu.test/v1", "qwen", "gemma", 900, false, "", Map.of(), null, null);
     }
 
     private static Map<String, Object> submissionRow(long id, long assignmentId) {
@@ -330,7 +328,7 @@ class AssignmentNightGradingServiceTest {
         private final PersonJpaRepository people = mock(PersonJpaRepository.class);
         private final AssignmentAuthorizationService authorization = mock(AssignmentAuthorizationService.class);
         private final NightGradingApiRestController api = new NightGradingApiRestController(night, settings, house,
-                new AiKeyCipher(""), authorization, people);
+                authorization, people);
 
         private UserDetails signIn(String uid, boolean teacher, boolean admin) {
             Person person = mock(Person.class);
@@ -344,8 +342,7 @@ class AssignmentNightGradingServiceTest {
         }
 
         private AiHouseSettingsRepository.Changes changes() {
-            return new AiHouseSettingsRepository.Changes(true, "22:00", "06:00", "UTC", "CUSTOM",
-                    "http://gpu.test/v1", "qwen", "", 900, "secret-key", false);
+            return new AiHouseSettingsRepository.Changes(true, "22:00", "06:00", "UTC", 900);
         }
 
         @Test
@@ -362,32 +359,34 @@ class AssignmentNightGradingServiceTest {
             assertEquals(HttpStatus.OK, api.getSettings(teacher).getStatusCode());
             assertEquals(HttpStatus.FORBIDDEN, api.saveSettings(changes(), teacher).getStatusCode());
             assertEquals(HttpStatus.FORBIDDEN, api.resetSettings(teacher).getStatusCode());
-            assertEquals(HttpStatus.FORBIDDEN, api.testConnection(
-                    new NightGradingApiRestController.ConnectionTest("http://x/v1", null), teacher).getStatusCode());
+            assertEquals(HttpStatus.FORBIDDEN, api.testConnection(teacher).getStatusCode());
             assertEquals(HttpStatus.FORBIDDEN, api.testPrompt(teacher).getStatusCode());
             verify(settings, never()).save(any(), any());
-            verify(house, never()).listModels(any(), any());
+            verify(house, never()).listModels();
         }
 
         @Test
-        void adminsSaveAndTheResponseNeverHoldsTheKey() throws Exception {
+        void adminsSaveAndTheResponseListsTheEnvironmentButNeverTheKey() throws Exception {
             UserDetails admin = signIn("toby", true, true);
+            when(settings.environment()).thenReturn(List.of(new AiHouseSettingsRepository.EnvVariable(
+                    "AI_HOUSE_API_KEY", false, false, "Not set.", "Key", "<key>")));
             var response = api.saveSettings(changes(), admin);
             assertEquals(HttpStatus.OK, response.getStatusCode());
             verify(settings).save(any(), eq("toby"));
             verify(house).resetBreaker();
             String json = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
                     .writeValueAsString(response.getBody());
-            assertFalse(json.contains("secret-key"));
             assertTrue(json.contains("\"canEdit\":true"));
+            assertTrue(json.contains("\"name\":\"AI_HOUSE_API_KEY\""));
+            assertFalse(json.contains("apiKey\":"));
         }
 
         @Test
         void aFailedConnectionTestIsABadGatewayWithOurOwnMessage() {
             UserDetails admin = signIn("toby", true, true);
-            when(house.listModels("http://gpu.test/v1", null))
+            when(house.listModels())
                     .thenThrow(new AiProviderFailure(true, "The house model server could not be reached."));
-            var response = api.testConnection(new NightGradingApiRestController.ConnectionTest("http://gpu.test/v1", null), admin);
+            var response = api.testConnection(admin);
             assertEquals(HttpStatus.BAD_GATEWAY, response.getStatusCode());
         }
 

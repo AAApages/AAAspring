@@ -18,39 +18,33 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.open.spring.mvc.aiconnections.AiHouseModelClient;
 import com.open.spring.mvc.aiconnections.AiHouseSettingsRepository;
-import com.open.spring.mvc.aiconnections.AiKeyCipher;
 import com.open.spring.mvc.aiconnections.AiProviderFailure;
 import com.open.spring.mvc.person.Person;
 import com.open.spring.mvc.person.PersonJpaRepository;
 
 /**
- * Night grading status, a manual start, and the admin settings for the self-hosted model.
- * Anyone signed in sees the status; teachers and admins can start a run and read the settings;
- * only admins change them or test a server. The API key is never returned.
+ * Night grading status, a manual start, and the settings for the self-hosted model. Anyone signed
+ * in sees the status; teachers and admins can start a run and read the settings; only admins change
+ * the schedule and timeout or test the server. The server, models and API key come only from the
+ * environment (AI_HOUSE_URL, AI_HOUSE_MODELS, AI_HOUSE_API_KEY); the settings list which of those
+ * are missing. The API key is never returned, only whether it is set and its last four characters.
  */
 @RestController
 @RequestMapping("/api/night-grading")
 public class NightGradingApiRestController {
 
-    /** Test connection request; the key is optional (blank uses the saved one). */
-    public record ConnectionTest(String url, String apiKey) {
-        @Override public String toString() { return "ConnectionTest[" + url + ", apiKey redacted]"; }
-    }
-
     private final AssignmentNightGradingService nightGrading;
     private final AiHouseSettingsRepository settings;
     private final AiHouseModelClient house;
-    private final AiKeyCipher cipher;
     private final AssignmentAuthorizationService authorization;
     private final PersonJpaRepository personRepo;
 
     public NightGradingApiRestController(AssignmentNightGradingService nightGrading,
-            AiHouseSettingsRepository settings, AiHouseModelClient house, AiKeyCipher cipher,
+            AiHouseSettingsRepository settings, AiHouseModelClient house,
             AssignmentAuthorizationService authorization, PersonJpaRepository personRepo) {
         this.nightGrading = nightGrading;
         this.settings = settings;
         this.house = house;
-        this.cipher = cipher;
         this.authorization = authorization;
         this.personRepo = personRepo;
     }
@@ -112,17 +106,15 @@ public class NightGradingApiRestController {
         });
     }
 
-    /** Lists the models a server offers, to fill the model dropdowns. Nothing is saved. */
+    /** Lists the models the AI_HOUSE_URL server offers, so the admin can check AI_HOUSE_MODELS. */
     @PostMapping("/settings/test-connection")
-    public ResponseEntity<?> testConnection(@RequestBody ConnectionTest request,
-            @AuthenticationPrincipal UserDetails userDetails) {
+    public ResponseEntity<?> testConnection(@AuthenticationPrincipal UserDetails userDetails) {
         return GradingResponse.signedIn(personRepo, userDetails, person -> {
             if (!isAdmin(person)) {
                 return forbidden("Only admins can test a model server.");
             }
             try {
-                return ResponseEntity.ok(house.listModels(request == null ? null : request.url(),
-                        request == null ? null : request.apiKey()));
+                return ResponseEntity.ok(house.listModels());
             } catch (AiProviderFailure e) {
                 return unreachable(e);
             }
@@ -154,10 +146,9 @@ public class NightGradingApiRestController {
     private Map<String, Object> settingsBody(Person person) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("settings", settings.current());
-        body.put("presets", AiHouseSettingsRepository.presets());
+        body.put("environment", settings.environment());
         body.put("canEdit", isAdmin(person));
         body.put("storageAvailable", settings.isStorageAvailable());
-        body.put("keyEncryptionAvailable", cipher.isAvailable());
         return body;
     }
 

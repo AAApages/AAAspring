@@ -5,7 +5,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Clock;
-import java.util.Base64;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -127,18 +126,18 @@ class AiGradingRouterTest {
 
         private AiHouseSettingsRepository settings(String url, String models, String key) {
             var repository = new AiHouseSettingsRepository(new JdbcTemplate(source), source,
-                new AiKeyCipher(Base64.getEncoder().encodeToString(new byte[32])),
-                "true", "22:00", "06:00", "America/Los_Angeles", "", url, models, "900", key);
+                "true", "22:00", "06:00", "America/Los_Angeles", url, models, "900", key);
             repository.run(null);
             return repository;
         }
-        private AiHouseSettingsRepository.Changes changes(String preset, String url, String primary, String backup,
-                String key, boolean clearKey) {
-            return new AiHouseSettingsRepository.Changes(true, "22:00", "06:00", "America/Los_Angeles", preset,
-                url, primary, backup, 600, key, clearKey);
+        private AiHouseSettingsRepository.Changes changes(int timeoutSeconds) {
+            return new AiHouseSettingsRepository.Changes(true, "22:00", "06:00", "America/Los_Angeles", timeoutSeconds);
         }
+        /** The server comes from the environment; the timeout is saved on the page. */
         private void configure() {
-            settings.save(changes("CUSTOM", "http://gpu.test:11434/v1/", "qwen3:32b", "gemma4:27b", null, false), "toby");
+            settings = settings("http://gpu.test:11434/v1/", "qwen3:32b,gemma4:27b", "");
+            settings.save(changes(600), "toby");
+            house = new AiHouseModelClient(settings, new ObjectMapper(), http);
         }
         private String chat(String content) {
             return "{\"choices\":[{\"message\":{\"content\":" + com.fasterxml.jackson.databind.node.TextNode.valueOf(content)
@@ -182,17 +181,46 @@ class AiGradingRouterTest {
         }
         @Test void notConfiguredByDefaultSoNothingIsCalled() throws Exception {
             assertFalse(house.isConfigured());
-            assertEquals(AiHouseSettingsRepository.Preset.NONE, settings.current().preset());
+            assertEquals("", settings.current().baseUrl());
             assertThrows(AiProviderFailure.class, () -> house.generate("prompt"));
             verify(http, never()).send(any(), any());
         }
-        @Test void envDefaultsConfigureACustomServer() {
+        @Test void theEnvironmentConfiguresTheServer() {
             var fromEnv = settings("http://gpu.test/v1", "qwen3:32b,gemma4:27b", "env-key");
             var current = fromEnv.current();
-            assertEquals(AiHouseSettingsRepository.Preset.CUSTOM, current.preset());
+            assertTrue(current.modelConfigured());
             assertEquals(java.util.List.of("qwen3:32b", "gemma4:27b"), current.models());
             assertTrue(current.apiKeySet());
             assertEquals("env-key", fromEnv.apiKey());
+            assertTrue(fromEnv.environment().stream().allMatch(v -> v.problem() == null));
+        }
+        @Test void missingEnvironmentIsListedByNameWithoutValues() throws Exception {
+            var names = settings.environment().stream()
+                .filter(v -> v.problem() != null).map(AiHouseSettingsRepository.EnvVariable::name).toList();
+            assertEquals(java.util.List.of("AI_HOUSE_URL", "AI_HOUSE_MODELS", "AI_HOUSE_API_KEY"), names);
+            assertTrue(settings.environment().get(0).required());
+            assertFalse(settings.environment().get(2).required()); // Ollama needs no key.
+            var badUrl = settings("gpu.test:11434", "qwen", "");
+            assertNotNull(badUrl.environment().get(0).problem());
+            assertFalse(badUrl.current().modelConfigured());
+        }
+        @Test void theKeyIsNeverInTheSettingsOnlyAHint() throws Exception {
+            var withKey = settings("http://gpu.test/v1", "qwen", "sk-0123456789abcdef");
+            String json = new ObjectMapper().writeValueAsString(
+                java.util.List.of(withKey.current(), withKey.environment()));
+            assertFalse(json.contains("sk-0123456789abcdef"));
+            assertEquals("set, ends in cdef", withKey.current().apiKeyHint());
+            assertEquals("set", AiHouseSettingsRepository.keyHint("short"));
+            assertEquals("", AiHouseSettingsRepository.keyHint(""));
+        }
+        @Test void modelServerRowsSavedByOlderVersionsAreRemoved() {
+            var jdbc = new JdbcTemplate(source);
+            for (String name : java.util.List.of("base_url", "primary_model", "api_key", "timeout_seconds")) {
+                jdbc.update("INSERT INTO ai_house_settings (name, setting_value) VALUES (?, ?)", name, "old");
+            }
+            settings.run(null);
+            assertEquals(java.util.List.of("timeout_seconds"),
+                jdbc.queryForList("SELECT name FROM ai_house_settings", String.class));
         }
         @Test void safetyRefusalDoesNotTryTheBackupHouseModel() throws Exception {
             configure();
@@ -263,66 +291,44 @@ class AiGradingRouterTest {
             assertTrue(house.isAvailable());
         }
         @Test void listModelsReadsOpenAiAndOllamaShapes() throws Exception {
+            assertThrows(AiProviderFailure.class, () -> house.listModels()); // No AI_HOUSE_URL.
+            house = new AiHouseModelClient(settings("http://gpu.test/v1/", "qwen", "k"), new ObjectMapper(), http);
             when(response.body()).thenReturn("{\"data\":[{\"id\":\"qwen3:32b\"},{\"id\":\"gemma4:27b\"}]}",
                 "{\"models\":[{\"name\":\"llama\"}]}");
-            assertEquals(java.util.List.of("qwen3:32b", "gemma4:27b"), house.listModels("http://gpu.test/v1/", "k").models());
-            assertEquals(java.util.List.of("llama"), house.listModels("http://gpu.test/v1", null).models());
+            assertEquals(java.util.List.of("qwen3:32b", "gemma4:27b"), house.listModels().models());
+            assertEquals(java.util.List.of("llama"), house.listModels().models());
             var captor = ArgumentCaptor.forClass(HttpRequest.class);
             verify(http, times(2)).send(captor.capture(), any());
             assertEquals("http://gpu.test/v1/models", captor.getAllValues().get(0).uri().toString());
             assertEquals("Bearer k", captor.getAllValues().get(0).headers().firstValue("Authorization").orElseThrow());
-            assertThrows(AiProviderFailure.class, () -> house.listModels("file:///etc/passwd", null));
+            house = new AiHouseModelClient(settings("file:///etc/passwd", "qwen", ""), new ObjectMapper(), http);
+            assertThrows(AiProviderFailure.class, () -> house.listModels());
         }
-        @Test void savedSettingsWinOverDefaultsAndResetRestoresThem() {
+        @Test void savedScheduleWinsOverDefaultsAndResetRestoresThem() {
             configure();
             var current = settings.current();
-            assertEquals("http://gpu.test:11434/v1", current.baseUrl());
-            assertEquals("saved", current.sources().get("base_url"));
+            assertEquals(600, current.timeoutSeconds());
+            assertEquals("saved", current.sources().get("timeout_seconds"));
+            assertEquals("http://gpu.test:11434/v1", current.baseUrl()); // From the environment.
             assertEquals("toby", current.updatedBy());
             settings.reset("toby");
-            assertEquals(AiHouseSettingsRepository.Preset.NONE, settings.current().preset());
-        }
-        @Test void presetUrlIsADefaultTheAdminCanChange() {
-            // In Docker, localhost is the container, so the preset's URL must not be forced.
-            settings.save(changes("OLLAMA", "http://gpu.test:11434/v1/", "qwen3:32b", "", null, false), "toby");
-            assertEquals("http://gpu.test:11434/v1", settings.current().baseUrl());
-            settings.save(changes("NONE", "http://ignored.test/v1", "qwen3:32b", "", null, false), "toby");
-            assertEquals("", settings.current().baseUrl());
-        }
-        @Test void apiKeyIsStoredEncryptedAndNeverInTheSettings() throws Exception {
-            settings.save(changes("CUSTOM", "http://gpu.test/v1", "qwen", "", "secret-key", false), "toby");
-            String stored = new JdbcTemplate(source).queryForObject(
-                "SELECT setting_value FROM ai_house_settings WHERE name = 'api_key'", String.class);
-            assertFalse(stored.contains("secret-key"));
-            assertEquals("secret-key", settings.apiKey());
-            assertTrue(settings.current().apiKeySet());
-            assertFalse(new ObjectMapper().writeValueAsString(settings.current()).contains("secret-key"));
-            settings.save(changes("CUSTOM", "http://gpu.test/v1", "qwen", "", "", false), "toby");
-            assertEquals("secret-key", settings.apiKey()); // Blank keeps it.
-            settings.save(changes("CUSTOM", "http://gpu.test/v1", "qwen", "", null, true), "toby");
-            assertEquals("", settings.apiKey());
-        }
-        @Test void keyIsRefusedWithoutAnEncryptionKey() {
-            var noCipher = new AiHouseSettingsRepository(new JdbcTemplate(source), source, new AiKeyCipher(""),
-                "true", "22:00", "06:00", "UTC", "", "", "", "900", "");
-            noCipher.run(null);
-            var e = assertThrows(AiConnectionException.class,
-                () -> noCipher.save(changes("CUSTOM", "http://gpu.test/v1", "qwen", "", "secret", false), "toby"));
-            assertEquals(409, e.getStatus());
+            assertEquals(900, settings.current().timeoutSeconds());
+            assertEquals(".env", settings.current().sources().get("timeout_seconds"));
+            assertTrue(settings.current().modelConfigured()); // Reset never touches the environment.
         }
         @Test void validationRejectsBadInput() {
-            assertNotNull(AiHouseSettingsRepository.validate(changes("CUSTOM", "ftp://x", "qwen", "", null, false)));
-            assertNotNull(AiHouseSettingsRepository.validate(changes("CUSTOM", "http://x/v1", "", "", null, false)));
-            assertNotNull(AiHouseSettingsRepository.validate(changes("BOGUS", "", "", "", null, false)));
             assertNotNull(AiHouseSettingsRepository.validate(new AiHouseSettingsRepository.Changes(
-                true, "25:00", "06:00", "UTC", "NONE", "", "", "", 900, null, false)));
+                true, "25:00", "06:00", "UTC", 900)));
             assertNotNull(AiHouseSettingsRepository.validate(new AiHouseSettingsRepository.Changes(
-                true, "22:00", "06:00", "Mars/Base", "NONE", "", "", "", 900, null, false)));
+                true, "22:00", "22:00", "UTC", 900)));
             assertNotNull(AiHouseSettingsRepository.validate(new AiHouseSettingsRepository.Changes(
-                true, "22:00", "06:00", "UTC", "NONE", "", "", "", 5, null, false)));
-            assertNull(AiHouseSettingsRepository.validate(changes("NONE", "", "", "", null, false)));
-            assertThrows(AiConnectionException.class,
-                () -> settings.save(changes("CUSTOM", "ftp://x", "qwen", "", null, false), "toby"));
+                true, "22:00", "06:00", "Mars/Base", 900)));
+            assertNotNull(AiHouseSettingsRepository.validate(new AiHouseSettingsRepository.Changes(
+                true, "22:00", "06:00", "UTC", 5)));
+            assertNotNull(AiHouseSettingsRepository.validate(new AiHouseSettingsRepository.Changes(
+                true, "22:00", "06:00", "UTC", null)));
+            assertNull(AiHouseSettingsRepository.validate(changes(900)));
+            assertThrows(AiConnectionException.class, () -> settings.save(changes(5), "toby"));
         }
         @Test void windowCrossesMidnightAndCanBeDisabled() {
             var current = settings.current(); // 22:00-06:00 Los Angeles
@@ -334,12 +340,11 @@ class AiGradingRouterTest {
             settings.setClock(Clock.fixed(at("2026-11-18T23:30:00-08:00"), java.time.ZoneOffset.UTC));
             assertTrue(settings.isNightWindowOpen());
             settings.save(new AiHouseSettingsRepository.Changes(false, "22:00", "06:00", "America/Los_Angeles",
-                "NONE", "", "", "", 900, null, false), "toby");
+                900), "toby");
             assertFalse(settings.isNightWindowOpen());
         }
         @Test void sameDayWindowWorksToo() {
-            settings.save(new AiHouseSettingsRepository.Changes(true, "01:00", "05:00", "UTC",
-                "NONE", "", "", "", 900, null, false), "toby");
+            settings.save(new AiHouseSettingsRepository.Changes(true, "01:00", "05:00", "UTC", 900), "toby");
             assertTrue(AiHouseSettingsRepository.isInWindow(settings.current(), at("2026-11-18T03:00:00Z")));
             assertFalse(AiHouseSettingsRepository.isInWindow(settings.current(), at("2026-11-18T06:00:00Z")));
         }

@@ -191,6 +191,11 @@ GROQ_API_KEY=your-groq-key-here
 # Optional override; this is also the application.properties default
 # GROQ_GRADING_MODEL=llama-3.1-8b-instant
 
+# Night grading house model (optional; see "Night grading (house model)" below)
+# AI_HOUSE_URL=https://ai.opencodingsociety.com/v1
+# AI_HOUSE_MODELS=qwen3.6:35b-a3b,qwen3.8:27b
+# AI_HOUSE_API_KEY=<key from whoever runs the house model server>
+
 # Keys/Tokens (required only for the corresponding features)
 # GitHub Reference Points
 GITHUB_API_TOKEN=your-github-token-here
@@ -243,6 +248,33 @@ GALENE_KEY=<key>
 - Spring creates `ai_connections` at startup independently of Hibernate's `ddl-auto=none`.
   The database account needs permission to create the table and select, insert, update,
   and delete its rows. No database reset is needed to enable personal keys.
+
+### Night grading (house model)
+
+At night, AI grading tries a self-hosted "house" model (Qwen or Gemma on the school GPU) before
+the Gemini/Groq APIs. The model server is set only in `.env` (or the container's environment),
+never on the page, so its key stays out of the database and the browser. When something is
+missing, the **Night grading** tab on `/mvc/synergy/ai-queue` shows a warning with the lines to add.
+
+| Name | Required | What to put there | Where to get it |
+| --- | --- | --- | --- |
+| `AI_HOUSE_URL` | yes | The server's OpenAI-compatible address, ending in `/v1` | The school's server is `https://ai.opencodingsociety.com/v1`. For your own box, use its address and port: Ollama listens on `11434`, vLLM on `8000`, llama.cpp on `8080`. In Docker, `localhost` is the container itself, so use the box's hostname or IP. |
+| `AI_HOUSE_MODELS` | yes | The primary model, then an optional backup, comma-separated. Only the first two are used. | The model names the server lists (**Test connection** on the tab, or `ollama list`). The school's server offers `qwen3.6:35b-a3b`, `qwen3.8:27b` and `bonsai2.5:27b`. |
+| `AI_HOUSE_API_KEY` | yes for the school's server | The key, sent as a Bearer token | Whoever runs the house model server. A plain Ollama on your own network needs none. |
+
+To set them up:
+
+1. Open `.env` in the spring folder (next to `pom.xml`; in production, the folder `docker compose` runs from).
+2. Add the names above with your values. Never commit `.env` or paste a key into an issue or chat.
+3. Restart Spring so it reads them: `docker compose up -d --build` in production, or rerun `./mvnw spring-boot:run` locally.
+4. As an admin, open the **Night grading** tab and click **Test connection**, then **Send test prompt**.
+
+The page shows the URL and models read-only and the key only as "set, ends in" its last four
+characters. Admins still change the schedule and timeout there; these `.env` names set their
+defaults: `NIGHT_GRADING_ENABLED` (`true`), `NIGHT_GRADING_START` (`22:00`), `NIGHT_GRADING_END`
+(`06:00`), `NIGHT_GRADING_ZONE` (`America/Los_Angeles`) and `AI_HOUSE_TIMEOUT_SECONDS` (`900`).
+A value saved on the page wins over its `.env` default from then on, so after changing one of these
+names, click **Reset to defaults** on the tab (or check the **Night grading enabled** box there) for it to apply.
 - Saving personal keys requires a valid encryption key, accessible storage, a configured
   provider model, and successful provider key validation. A missing/invalid encryption key
   or unavailable storage disables personal-key access; it does **not** prevent submission

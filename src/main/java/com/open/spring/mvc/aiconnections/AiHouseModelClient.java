@@ -40,7 +40,7 @@ public class AiHouseModelClient {
     public record Reply(String model, String text) {
     }
 
-    /** The models a server lists, for the settings dropdowns. */
+    /** The models the configured server lists, for the admin's Test connection. */
     public record ModelList(List<String> models, long elapsedMs) {
     }
 
@@ -52,7 +52,7 @@ public class AiHouseModelClient {
 
     @Autowired
     public AiHouseModelClient(AiHouseSettingsRepository settings, ObjectMapper mapper) {
-        // Redirects are not followed (the default), so an admin-entered URL can't bounce elsewhere.
+        // Redirects are not followed (the default), so the configured URL can't bounce elsewhere.
         this(settings, mapper, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build());
     }
 
@@ -64,7 +64,7 @@ public class AiHouseModelClient {
         this.clock = clock;
     }
 
-    /** A server URL and a primary model are set, and the preset isn't None. */
+    /** AI_HOUSE_URL is an http(s) address and AI_HOUSE_MODELS names a primary model. */
     public boolean isConfigured() {
         return settings.current().modelConfigured();
     }
@@ -124,14 +124,17 @@ public class AiHouseModelClient {
         throw last;
     }
 
-    /** Lists the models a server offers ({@code GET {url}/models}). For the admin's Test connection. */
-    public ModelList listModels(String baseUrl, String apiKey) {
+    /**
+     * Lists the models the configured server offers ({@code GET {AI_HOUSE_URL}/models}), for the
+     * admin's Test connection. The server and key come only from the environment.
+     */
+    public ModelList listModels() {
+        String baseUrl = settings.current().baseUrl();
         if (!AiHouseSettingsRepository.isHttpUrl(baseUrl)) {
-            throw new AiProviderFailure(false, "The server URL must start with http:// or https://.");
+            throw new AiProviderFailure(false, "AI_HOUSE_URL is not set to an http:// or https:// address.");
         }
-        String key = apiKey == null || apiKey.isBlank() ? settings.apiKey() : apiKey.trim();
         long started = System.nanoTime();
-        JsonNode body = send(trimSlash(baseUrl) + "/models", key, null, LIST_TIMEOUT);
+        JsonNode body = send(trimSlash(baseUrl) + "/models", settings.apiKey(), null, LIST_TIMEOUT);
         List<String> models = new ArrayList<>();
         body.path("data").forEach(model -> addModel(models, model.path("id").asText("")));
         body.path("models").forEach(model -> addModel(models, model.path("name").asText(model.path("model").asText(""))));

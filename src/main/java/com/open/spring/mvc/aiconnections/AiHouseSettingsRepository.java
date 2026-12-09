@@ -9,7 +9,6 @@ import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,81 +25,55 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Night grading and house model settings. A value an admin saved on the AI queue page wins;
- * otherwise the .env default applies (AI_HOUSE_URL, AI_HOUSE_MODELS, AI_HOUSE_API_KEY,
- * AI_HOUSE_TIMEOUT_SECONDS and assignments.night-grading.*). Rows are name/value pairs in
- * ai_house_settings, so a new setting needs no migration. The API key is stored encrypted and
- * is never returned. Also answers whether the night window is open, since both the grader and
- * the night run need that without depending on each other.
+ * Night grading and house model settings. The model server comes only from the environment
+ * (.env or the container's variables): AI_HOUSE_URL, AI_HOUSE_MODELS and AI_HOUSE_API_KEY, so a
+ * key never passes through the page or the database. The schedule (on or off, window, time zone)
+ * and the request timeout can be changed on the AI queue page; a saved value wins over its .env
+ * default (NIGHT_GRADING_ENABLED, NIGHT_GRADING_START, NIGHT_GRADING_END, NIGHT_GRADING_ZONE,
+ * AI_HOUSE_TIMEOUT_SECONDS). Rows are name/value pairs in ai_house_settings. Also answers whether
+ * the night window is open, since both the grader and the night run need that.
  */
 @Repository
 public class AiHouseSettingsRepository implements ApplicationRunner {
     private static final Logger logger = LoggerFactory.getLogger(AiHouseSettingsRepository.class);
-    static final String KEY_CONTEXT = "house-model";
     private static final String TABLE = "ai_house_settings";
+    /** Rows older versions saved from the page; the environment now owns these. */
+    private static final List<String> RETIRED_ROWS = List.of("preset", "base_url", "primary_model", "backup_model",
+            "api_key");
 
-    /**
-     * Model servers offered in the settings dropdown. When the school GPU box is set up, add a
-     * line here with its URL and models and it appears in the dropdown, filled in. The URL is only
-     * a starting point the admin can change: inside the Docker container localhost is the
-     * container itself, not the GPU box.
-     */
-    public enum Preset {
-        NONE("None (use personal/system API fallback)", "", "", ""),
-        OLLAMA("Ollama", "http://localhost:11434/v1", "", ""),
-        VLLM("vLLM", "http://localhost:8000/v1", "", ""),
-        LLAMA_CPP("llama.cpp server", "http://localhost:8080/v1", "", ""),
-        CUSTOM("Custom OpenAI-compatible URL", "", "", "");
-
-        private final String label;
-        private final String url;
-        private final String primaryModel;
-        private final String backupModel;
-
-        Preset(String label, String url, String primaryModel, String backupModel) {
-            this.label = label; this.url = url; this.primaryModel = primaryModel; this.backupModel = backupModel;
-        }
-        public String label() { return label; }
-        public String url() { return url; }
-        public String primaryModel() { return primaryModel; }
-        public String backupModel() { return backupModel; }
-        public boolean urlEditable() { return this != NONE; }
-
-        static Preset parse(String value) {
-            try { return value == null || value.isBlank() ? null : valueOf(value.trim().toUpperCase()); }
-            catch (IllegalArgumentException e) { return null; }
-        }
-    }
-
-    /** The effective settings; {@code sources} says per field whether it was "saved" or ".env". */
+    /** The effective settings; {@code sources} says per editable field whether it was "saved" or ".env". */
     public record HouseSettings(boolean enabled, String windowStart, String windowEnd, String zone,
-            Preset preset, String baseUrl, String primaryModel, String backupModel, int timeoutSeconds,
-            boolean apiKeySet, Map<String, String> sources, String updatedBy, String updatedAt) {
+            String baseUrl, String primaryModel, String backupModel, int timeoutSeconds,
+            boolean apiKeySet, String apiKeyHint, Map<String, String> sources, String updatedBy, String updatedAt) {
         public List<String> models() {
             return backupModel == null || backupModel.isBlank() || backupModel.equals(primaryModel)
                     ? List.of(primaryModel) : List.of(primaryModel, backupModel);
         }
         public boolean modelConfigured() {
-            return preset != Preset.NONE && baseUrl != null && !baseUrl.isBlank()
-                    && primaryModel != null && !primaryModel.isBlank();
+            return isHttpUrl(baseUrl) && primaryModel != null && !primaryModel.isBlank();
         }
     }
 
     /**
-     * What an admin saves. {@code apiKey} null or blank keeps the saved key; {@code clearApiKey}
-     * removes it.
+     * One environment variable the house model reads, for the page's checklist. {@code problem} is
+     * null when it is fine; {@code example} is a placeholder, never the value.
      */
-    public record Changes(boolean enabled, String windowStart, String windowEnd, String zone, String preset,
-            String baseUrl, String primaryModel, String backupModel, Integer timeoutSeconds, String apiKey,
-            boolean clearApiKey) {
-        @Override public String toString() { return "Changes[apiKey redacted]"; }
+    public record EnvVariable(String name, boolean required, boolean set, String problem, String purpose,
+            String example) {
+    }
+
+    /** What an admin may change on the page. The model server is not here: it comes from .env. */
+    public record Changes(boolean enabled, String windowStart, String windowEnd, String zone,
+            Integer timeoutSeconds) {
     }
 
     private final JdbcTemplate jdbc;
     private final DataSource dataSource;
-    private final AiKeyCipher cipher;
     private final Map<String, String> defaults = new HashMap<>();
-    private final String defaultApiKey;
+    private final String baseUrl;
+    private final String primaryModel;
+    private final String backupModel;
+    private final String apiKey;
     private Clock clock = Clock.systemUTC();
     private volatile boolean available;
     private volatile Stored cache;
@@ -108,32 +81,25 @@ public class AiHouseSettingsRepository implements ApplicationRunner {
     private record Stored(Map<String, String> values, String updatedBy, String updatedAt) {
     }
 
-    public AiHouseSettingsRepository(JdbcTemplate jdbc, DataSource dataSource, AiKeyCipher cipher,
+    public AiHouseSettingsRepository(JdbcTemplate jdbc, DataSource dataSource,
             @Value("${assignments.night-grading.enabled:${NIGHT_GRADING_ENABLED:true}}") String enabled,
             @Value("${assignments.night-grading.start:${NIGHT_GRADING_START:22:00}}") String windowStart,
             @Value("${assignments.night-grading.end:${NIGHT_GRADING_END:06:00}}") String windowEnd,
             @Value("${assignments.night-grading.zone:${NIGHT_GRADING_ZONE:America/Los_Angeles}}") String zone,
-            @Value("${ai.house.preset:${AI_HOUSE_PRESET:}}") String preset,
             @Value("${ai.house.url:${AI_HOUSE_URL:}}") String url,
             @Value("${ai.house.models:${AI_HOUSE_MODELS:}}") String models,
             @Value("${ai.house.timeout-seconds:${AI_HOUSE_TIMEOUT_SECONDS:900}}") String timeoutSeconds,
             @Value("${ai.house.api-key:${AI_HOUSE_API_KEY:}}") String apiKey) {
-        this.jdbc = jdbc; this.dataSource = dataSource; this.cipher = cipher;
-        this.defaultApiKey = apiKey == null ? "" : apiKey.trim();
+        this.jdbc = jdbc; this.dataSource = dataSource;
+        this.baseUrl = trimSlash(url);
         String[] modelList = models == null ? new String[0] : models.split(",");
-        Preset defaultPreset = Preset.parse(preset);
-        if (defaultPreset == null) {
-            defaultPreset = url == null || url.isBlank() ? Preset.NONE : Preset.CUSTOM;
-        }
+        this.primaryModel = modelList.length > 0 ? modelList[0].trim() : "";
+        this.backupModel = modelList.length > 1 ? modelList[1].trim() : "";
+        this.apiKey = blankToEmpty(apiKey);
         defaults.put("enabled", enabled);
         defaults.put("window_start", windowStart);
         defaults.put("window_end", windowEnd);
         defaults.put("zone", zone);
-        defaults.put("preset", defaultPreset.name());
-        defaults.put("base_url", url == null || url.isBlank() ? defaultPreset.url() : url.trim());
-        defaults.put("primary_model", modelList.length > 0 && !modelList[0].isBlank()
-                ? modelList[0].trim() : defaultPreset.primaryModel());
-        defaults.put("backup_model", modelList.length > 1 ? modelList[1].trim() : defaultPreset.backupModel());
         defaults.put("timeout_seconds", timeoutSeconds);
     }
 
@@ -146,6 +112,12 @@ public class AiHouseSettingsRepository implements ApplicationRunner {
                     + " updated_by varchar(255), updated_at varchar(40))");
             available = true;
             cache = null;
+            int retired = jdbc.update("DELETE FROM " + TABLE + " WHERE name IN ('"
+                    + String.join("', '", RETIRED_ROWS) + "')");
+            if (retired > 0) {
+                logger.warn("Night grading: removed {} model server setting(s) saved on the page; the server, models"
+                        + " and API key now come only from AI_HOUSE_URL, AI_HOUSE_MODELS and AI_HOUSE_API_KEY.", retired);
+            }
         } catch (SQLException | DataAccessException e) {
             logger.error("Night grading settings storage unavailable; .env defaults are used.");
         }
@@ -167,31 +139,44 @@ public class AiHouseSettingsRepository implements ApplicationRunner {
             sources.put(name, saved != null ? "saved" : ".env");
             return saved != null ? saved : defaults.get(name);
         };
-        Preset preset = Preset.parse(value.apply("preset"));
         int timeout;
         try { timeout = Integer.parseInt(value.apply("timeout_seconds").trim()); }
         catch (NumberFormatException | NullPointerException e) { timeout = 900; }
-        boolean keySaved = stored.values().get("api_key") != null;
-        sources.put("api_key", keySaved ? "saved" : ".env");
         return new HouseSettings(!"false".equalsIgnoreCase(String.valueOf(value.apply("enabled")).trim()),
                 value.apply("window_start"), value.apply("window_end"), value.apply("zone"),
-                preset == null ? Preset.NONE : preset, trimSlash(value.apply("base_url")),
-                blankToEmpty(value.apply("primary_model")), blankToEmpty(value.apply("backup_model")),
-                timeout, keySaved || !defaultApiKey.isEmpty(), sources, stored.updatedBy(), stored.updatedAt());
+                baseUrl, primaryModel, backupModel, timeout, !apiKey.isEmpty(), keyHint(apiKey),
+                sources, stored.updatedBy(), stored.updatedAt());
     }
 
-    /** The house server's API key in plain text, or "" when none is set. Never log or return it. */
+    /** The house server's API key from the environment, or "" when none is set. Never log or return it. */
     String apiKey() {
-        String saved = load().values().get("api_key");
-        if (saved == null) {
-            return defaultApiKey;
-        }
-        try {
-            return cipher.decrypt(KEY_CONTEXT, saved);
-        } catch (AiConnectionException e) {
-            logger.warn("Saved house model API key could not be decrypted; check AI_KEY_ENCRYPTION_KEY.");
+        return apiKey;
+    }
+
+    /** "set, ends in ab12" for a long key, "set" for a short one, so the page never shows enough to use it. */
+    static String keyHint(String key) {
+        if (key == null || key.isEmpty()) {
             return "";
         }
+        return key.length() >= 16 ? "set, ends in " + key.substring(key.length() - 4) : "set";
+    }
+
+    /** The environment variables the house model reads and whether each is usable, for the page's warning. */
+    public List<EnvVariable> environment() {
+        String urlProblem = baseUrl.isEmpty() ? "Not set."
+                : isHttpUrl(baseUrl) ? null : "Must start with http:// or https:// and name a host.";
+        return List.of(
+                new EnvVariable("AI_HOUSE_URL", true, !baseUrl.isEmpty(), urlProblem,
+                        "OpenAI-compatible address of the model server, ending in /v1.",
+                        "https://ai.opencodingsociety.com/v1"),
+                new EnvVariable("AI_HOUSE_MODELS", true, !primaryModel.isEmpty(),
+                        primaryModel.isEmpty() ? "Not set." : null,
+                        "The primary model, then an optional backup, separated by a comma. Only the first two are used.",
+                        "qwen3.6:35b-a3b,qwen3.8:27b"),
+                new EnvVariable("AI_HOUSE_API_KEY", false, !apiKey.isEmpty(),
+                        apiKey.isEmpty() ? "Not set. The school's server needs one; a plain Ollama on your own network doesn't." : null,
+                        "Key the model server expects as a Bearer token.",
+                        "<key from whoever runs the model server>"));
     }
 
     /** True while the night grading window is open (and night grading is enabled). */
@@ -247,27 +232,16 @@ public class AiHouseSettingsRepository implements ApplicationRunner {
         } catch (DateTimeException | NullPointerException e) {
             return "Unknown time zone.";
         }
-        Preset preset = Preset.parse(changes.preset());
-        if (preset == null) {
-            return "Choose a model server from the list.";
-        }
         if (changes.timeoutSeconds() == null || changes.timeoutSeconds() < 30 || changes.timeoutSeconds() > 3600) {
             return "Timeout must be between 30 and 3600 seconds.";
-        }
-        if (preset == Preset.NONE) {
-            return null;
-        }
-        String url = preset.urlEditable() ? changes.baseUrl() : preset.url();
-        if (!isHttpUrl(url)) {
-            return "The server URL must start with http:// or https://.";
-        }
-        if (changes.primaryModel() == null || changes.primaryModel().isBlank()) {
-            return "Choose a primary model (use Test connection to list them).";
         }
         return null;
     }
 
     static boolean isHttpUrl(String url) {
+        if (url == null || url.isBlank()) {
+            return false;
+        }
         try {
             URI uri = URI.create(url.trim());
             return ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
@@ -277,7 +251,7 @@ public class AiHouseSettingsRepository implements ApplicationRunner {
         }
     }
 
-    /** Saves validated changes. Refuses a new API key when AI_KEY_ENCRYPTION_KEY is not set. */
+    /** Saves validated changes to the schedule and timeout. */
     @Transactional
     public void save(Changes changes, String updatedBy) {
         String error = validate(changes);
@@ -285,38 +259,22 @@ public class AiHouseSettingsRepository implements ApplicationRunner {
             throw new AiConnectionException(400, "NIGHT_SETTINGS_INVALID", error);
         }
         requireAvailable();
-        String newKey = changes.apiKey() == null || changes.apiKey().isBlank() ? null
-                : cipher.isAvailable() ? cipher.encrypt(KEY_CONTEXT, changes.apiKey().trim()) : null;
-        if (changes.apiKey() != null && !changes.apiKey().isBlank() && newKey == null) {
-            throw new AiConnectionException(409, "AI_KEY_ENCRYPTION_UNAVAILABLE",
-                    "An API key can't be saved until AI_KEY_ENCRYPTION_KEY is set on the server. Other settings were not saved.");
-        }
-        Preset preset = Preset.parse(changes.preset());
         Map<String, String> values = new LinkedHashMap<>();
         values.put("enabled", String.valueOf(changes.enabled()));
         values.put("window_start", LocalTime.parse(changes.windowStart()).toString());
         values.put("window_end", LocalTime.parse(changes.windowEnd()).toString());
         values.put("zone", changes.zone().trim());
-        values.put("preset", preset.name());
-        values.put("base_url", preset == Preset.NONE ? "" : trimSlash(preset.urlEditable() ? changes.baseUrl() : preset.url()));
-        values.put("primary_model", preset == Preset.NONE ? "" : blankToEmpty(changes.primaryModel()));
-        values.put("backup_model", preset == Preset.NONE ? "" : blankToEmpty(changes.backupModel()));
         values.put("timeout_seconds", String.valueOf(changes.timeoutSeconds()));
         try {
             values.forEach((name, value) -> upsert(name, value, updatedBy));
-            if (changes.clearApiKey()) {
-                jdbc.update("DELETE FROM " + TABLE + " WHERE name = 'api_key'");
-            } else if (newKey != null) {
-                upsert("api_key", newKey, updatedBy);
-            }
         } catch (DataAccessException e) {
             throw unavailable();
         } finally {
             cache = null;
         }
-        logger.info("Night grading settings saved by {}: enabled={} window={}-{} {} preset={} models={}",
+        logger.info("Night grading settings saved by {}: enabled={} window={}-{} {} timeout={}s",
                 updatedBy, changes.enabled(), changes.windowStart(), changes.windowEnd(), changes.zone(),
-                preset, values.get("primary_model") + "," + values.get("backup_model"));
+                changes.timeoutSeconds());
     }
 
     /** Removes every saved value, so the .env defaults apply again. */
@@ -367,14 +325,6 @@ public class AiHouseSettingsRepository implements ApplicationRunner {
         stored = new Stored(Map.copyOf(values), latest[0], latest[1]);
         cache = stored;
         return stored;
-    }
-
-    /** The preset list for the dropdown. */
-    public static List<Map<String, Object>> presets() {
-        return Arrays.stream(Preset.values()).map(preset -> Map.<String, Object>of(
-                "id", preset.name(), "label", preset.label(), "url", preset.url(),
-                "primaryModel", preset.primaryModel(), "backupModel", preset.backupModel(),
-                "urlEditable", preset.urlEditable())).toList();
     }
 
     private void requireAvailable() {

@@ -231,19 +231,13 @@ POST {{baseUrl}}/api/assignments/delete/{{testAssignment.response.body.$.id}}
 
 GET {{baseUrl}}/api/night-grading/status
 
-### N2. Settings with the model server presets (never includes the API key)
+### N2. Settings: the schedule, the model server from .env, and which AI_HOUSE_* names are missing (never the key)
 
 GET {{baseUrl}}/api/night-grading/settings
 
-### N3. List the models a house server offers (fills the model dropdowns)
+### N3. List the models the AI_HOUSE_URL server offers, to check AI_HOUSE_MODELS
 
 POST {{baseUrl}}/api/night-grading/settings/test-connection
-Content-Type: application/json
-
-{
-  "url": "http://localhost:11434/v1",
-  "apiKey": ""
-}
 
 ### N4. Start a night pass now (house model only; without one it just reports the counts)
 

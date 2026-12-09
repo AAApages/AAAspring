@@ -48,7 +48,8 @@
 
     <div id="panelNight" hidden th:if="${isStaff}">
         <div class="g-sub">At night, grading tries the school GPU model first. If it is unconfigured or unavailable, it uses
-            personal Gemini → personal Groq → system Gemini → system Groq. API fallback may use account quota or incur charges.</div>
+            personal Gemini → personal Groq → system Gemini → system Groq. API fallback may use account quota or incur charges.
+            The model server and its key are set in the server's <code>.env</code> file, not on this page.</div>
         <div class="g-stats mt-2" id="nightStats"></div>
         <div class="g-panel">
             <b>Last run</b>
@@ -59,8 +60,45 @@
             </div>
         </div>
 
+        <div class="g-panel" id="ngEnvWarning" role="alert" hidden style="border-color:var(--g-warn)">
+            <b style="color:var(--g-warn)" id="ngEnvTitle"></b>
+            <ul class="mt-2 mb-2" id="ngEnvList"></ul>
+            <div id="ngEnvFix">
+                <b>How to fix it</b>
+                <ol class="mt-1 mb-2">
+                    <li>On the server, open the <code>.env</code> file in the spring folder (next to <code>pom.xml</code>).
+                        In production that is the folder <code>docker compose</code> runs from.</li>
+                    <li>Add these lines. The URL and models are the school's server; change them for another server,
+                        and replace each <code>&lt;…&gt;</code> with the real value:
+                        <pre class="g-scroll g-diff mt-1 mb-1" id="ngEnvLines"></pre></li>
+                    <li>Restart Spring so it reads the file again: <code>docker compose up -d --build</code> in production,
+                        or stop and rerun <code>./mvnw spring-boot:run</code> locally.</li>
+                    <li>Reload this page and click <b>Test connection</b>.</li>
+                </ol>
+                <div class="g-sub mb-0">The README's "Night grading (house model)" section explains each value.
+                    Never paste a key into an issue, a commit or this page.</div>
+            </div>
+        </div>
+
+        <div class="g-panel">
+            <b>Model server</b> <span class="g-sub">(set in <code>.env</code>, read-only here)</span>
+            <table class="g-table mt-2" aria-label="House model settings from .env">
+                <tbody>
+                    <tr><th scope="row">Server URL <div class="g-sub mb-0"><code>AI_HOUSE_URL</code></div></th><td id="ngUrl"></td></tr>
+                    <tr><th scope="row">Primary model <div class="g-sub mb-0"><code>AI_HOUSE_MODELS</code></div></th><td id="ngPrimary"></td></tr>
+                    <tr><th scope="row">Backup model <div class="g-sub mb-0"><code>AI_HOUSE_MODELS</code></div></th><td id="ngBackup"></td></tr>
+                    <tr><th scope="row">API key <div class="g-sub mb-0"><code>AI_HOUSE_API_KEY</code></div></th><td id="ngKey"></td></tr>
+                </tbody>
+            </table>
+            <div class="g-toolbar mt-2" id="ngServerTools">
+                <button type="button" class="g-btn" id="ngTest">Test connection</button>
+                <button type="button" class="g-btn" id="ngTestPrompt">Send test prompt</button>
+                <span class="g-sub" id="ngTestMsg"></span>
+            </div>
+        </div>
+
         <form class="g-panel" id="nightForm" autocomplete="off">
-            <b>Settings</b> <span class="g-sub" id="nightReadOnly" hidden>(read-only: only admins can change these)</span>
+            <b>Schedule</b> <span class="g-sub" id="nightReadOnly" hidden>(read-only: only admins can change these)</span>
             <fieldset id="nightFields" class="mt-2" style="border:0;padding:0;margin:0">
                 <label class="d-block mb-2"><input type="checkbox" id="ngEnabled"> Night grading enabled</label>
                 <div class="g-two-col">
@@ -68,30 +106,11 @@
                     <label>Window ends<br><input type="time" id="ngEnd" class="g-input" required></label>
                 </div>
                 <label class="d-block mt-2">Time zone<br><select id="ngZone" class="g-input"></select></label>
-
-                <hr>
-                <label class="d-block">Model server<br><select id="ngPreset" class="g-input"></select></label>
-                <label class="d-block mt-2">Server URL (OpenAI-compatible, ends in /v1)<br>
-                    <input type="text" id="ngUrl" class="g-input" style="width:100%" placeholder="http://gpu-box:11434/v1"></label>
-                <label class="d-block mt-2">API key (optional)<br>
-                    <input type="password" id="ngKey" class="g-input" style="width:100%" autocomplete="new-password"
-                        placeholder="Leave blank to keep the saved key"></label>
-                <div class="g-sub" id="ngKeyState"></div>
-                <label class="d-block"><input type="checkbox" id="ngClearKey"> Remove the saved key</label>
-                <div class="g-toolbar mt-2">
-                    <button type="button" class="g-btn" id="ngTest">Test connection</button>
-                    <span class="g-sub" id="ngTestMsg"></span>
-                </div>
-                <div class="g-two-col">
-                    <label>Primary model<br><select id="ngPrimary" class="g-input"></select></label>
-                    <label>Backup model (optional)<br><select id="ngBackup" class="g-input"></select></label>
-                </div>
-                <label class="d-block mt-2">Timeout per request (seconds)<br>
-                    <input type="number" id="ngTimeout" class="g-input" min="30" max="3600" step="1"></label>
+                <label class="d-block mt-2">Timeout per request (seconds, 30–3600)<br>
+                    <input type="number" id="ngTimeout" class="g-input" min="30" max="3600" step="1" required></label>
 
                 <div class="g-toolbar mt-3">
                     <button type="submit" class="g-btn primary" id="ngSave">Save</button>
-                    <button type="button" class="g-btn" id="ngTestPrompt">Send test prompt</button>
                     <button type="button" class="g-btn" id="ngReset">Reset to defaults</button>
                     <span class="g-sub" id="ngFormMsg"></span>
                 </div>
@@ -229,12 +248,11 @@
 })();
 </script>
 <script th:if="${isStaff}">
-// Night grading tab: status, a manual run, and the admin settings for the house model.
+// Night grading tab: status, a manual run, the house model from .env (read-only) and the schedule.
 (function () {
     const { esc, api } = window.Grading;
     const $ = id => document.getElementById(id);
     const ZONES = ['America/Los_Angeles', 'America/Denver', 'America/Phoenix', 'America/Chicago', 'America/New_York', 'UTC'];
-    let presets = [];
     let canEdit = false;
 
     document.querySelectorAll('.g-tab[data-tab]').forEach(tab => tab.addEventListener('click', () => {
@@ -252,7 +270,7 @@
     async function loadStatus() {
         try {
             const s = await api('/api/night-grading/status');
-            const house = !s.houseConfigured ? 'None configured'
+            const house = !s.houseConfigured ? 'Not set in .env'
                 : s.houseAvailable ? esc(s.models.join(' → '))
                 : `Unreachable${s.houseDownUntil ? ', retry ' + esc(new Date(s.houseDownUntil).toLocaleTimeString()) : ''}`;
             $('nightStats').innerHTML = `
@@ -272,81 +290,53 @@
         }
     }
 
-    function setOptions(select, values, selected, blankLabel) {
+    function setOptions(select, values, selected) {
         const list = [...new Set(values.filter(Boolean).concat(selected ? [selected] : []))];
-        select.innerHTML = (blankLabel != null ? `<option value="">${esc(blankLabel)}</option>` : '')
-            + list.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+        select.innerHTML = list.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
         select.value = selected || '';
     }
 
-    function presetById(id) { return presets.find(p => p.id === id) || { urlEditable: true }; }
+    const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body) });
+    const missingText = '<span class="g-badge warn">not set</span>';
+    let configured = [];
 
-    // Fills the model dropdowns from the server's model list, keeping the current choices.
-    let modelRequest = 0;
-    async function loadModels() {
-        const url = $('ngUrl').value.trim();
-        if (!canEdit || $('ngPreset').value === 'NONE' || !url) {
-            $('ngTestMsg').textContent = '';
-            return;
-        }
-        const request = ++modelRequest;
-        $('ngTestMsg').textContent = 'Loading models…';
-        try {
-            const r = await api('/api/night-grading/settings/test-connection',
-                json('POST', { url, apiKey: $('ngKey').value }));
-            if (request !== modelRequest) return; // A newer request (another server) replaced this one.
-            const primary = $('ngPrimary').value || r.models[0];
-            setOptions($('ngPrimary'), r.models, primary, '— choose —');
-            setOptions($('ngBackup'), r.models, $('ngBackup').value, 'None');
-            const missing = [primary, $('ngBackup').value].filter(m => m && !r.models.includes(m));
-            $('ngTestMsg').textContent = `Connected: ${r.models.length} model(s), ${r.elapsedMs} ms.`
-                + (missing.length ? ` Not on this server: ${missing.join(', ')}.` : '');
-        } catch (e) {
-            if (request !== modelRequest) return;
-            $('ngTestMsg').textContent = `Could not list models: ${e.message}`;
-        }
-    }
-
-    function applyPreset(fill) {
-        const preset = presetById($('ngPreset').value);
-        const none = $('ngPreset').value === 'NONE';
-        $('ngUrl').readOnly = !preset.urlEditable;
-        if (fill && preset.url) $('ngUrl').value = preset.url;
-        if (fill) {
-            // Models from the previous server don't apply to this one.
-            setOptions($('ngPrimary'), [preset.primaryModel], preset.primaryModel, '— choose —');
-            setOptions($('ngBackup'), [preset.backupModel], preset.backupModel, 'None');
-        }
-        ['ngUrl', 'ngKey', 'ngClearKey', 'ngTest', 'ngPrimary', 'ngBackup', 'ngTestPrompt']
-            .forEach(id => { $(id).disabled = none || !canEdit; });
-        if (canEdit) $('ngUrl').disabled = none;
+    // Lists what .env is missing. Only names and placeholders are shown, never a value.
+    function showEnvironment(environment) {
+        const problems = environment.filter(v => v.problem);
+        const blocking = problems.filter(v => v.required);
+        $('ngEnvWarning').hidden = problems.length === 0;
+        if (!problems.length) return;
+        $('ngEnvTitle').textContent = blocking.length
+            ? 'Warning: night grading can\'t use the house model until .env is finished. Until then it falls back to the Gemini/Groq APIs.'
+            : 'Note: AI_HOUSE_API_KEY is not set. The school\'s server (ai.opencodingsociety.com) needs one, so night grading will fail there without it; a plain Ollama on your own network needs none.';
+        $('ngEnvList').innerHTML = problems.map(v => `<li><code>${esc(v.name)}</code>${v.required ? '' : ' (optional)'}:
+            ${esc(v.problem)} <span class="g-sub">${esc(v.purpose)}</span></li>`).join('');
+        $('ngEnvLines').textContent = problems
+            .map(v => (v.required ? '' : '# Only if the model server needs a key:\n') + `${v.name}=${v.example}`).join('\n');
     }
 
     function fillForm(body) {
         const s = body.settings;
-        presets = body.presets;
         canEdit = body.canEdit;
+        configured = s.primaryModel ? [s.primaryModel, s.backupModel].filter(Boolean) : [];
+        showEnvironment(body.environment || []);
+        $('ngUrl').innerHTML = s.baseUrl ? `<code>${esc(s.baseUrl)}</code>` : missingText;
+        $('ngPrimary').innerHTML = s.primaryModel ? `<code>${esc(s.primaryModel)}</code>` : missingText;
+        $('ngBackup').innerHTML = s.backupModel ? `<code>${esc(s.backupModel)}</code>` : '<span class="g-sub">None</span>';
+        $('ngKey').innerHTML = s.apiKeySet ? esc(s.apiKeyHint)
+            : '<span class="g-sub">Not set (fine if the server needs no key)</span>';
+        $('ngServerTools').hidden = !canEdit;
+        $('ngTest').disabled = $('ngTestPrompt').disabled = !s.baseUrl || !s.primaryModel;
         $('ngEnabled').checked = s.enabled;
         $('ngStart').value = s.windowStart;
         $('ngEnd').value = s.windowEnd;
         setOptions($('ngZone'), ZONES, s.zone);
-        $('ngPreset').innerHTML = presets.map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join('');
-        $('ngPreset').value = s.preset;
-        $('ngUrl').value = s.baseUrl || '';
-        $('ngKey').value = '';
-        $('ngClearKey').checked = false;
-        $('ngKeyState').textContent = s.apiKeySet
-            ? `A key is set (${s.sources.api_key === 'saved' ? 'saved here' : 'from .env'}).` : 'No key set.';
-        if (!body.keyEncryptionAvailable) $('ngKeyState').textContent += ' Keys cannot be saved here until AI_KEY_ENCRYPTION_KEY is set.';
-        setOptions($('ngPrimary'), [], s.primaryModel, '— choose —');
-        setOptions($('ngBackup'), [], s.backupModel, 'None');
         $('ngTimeout').value = s.timeoutSeconds;
         $('nightFields').disabled = !canEdit;
         $('nightReadOnly').hidden = canEdit;
         $('ngChanged').textContent = s.updatedAt
-            ? `Last changed by ${s.updatedBy || 'unknown'} at ${when(s.updatedAt)}.` : 'Using the server (.env) defaults.';
-        applyPreset(false);
-        loadModels();
+            ? `Schedule last changed by ${s.updatedBy || 'unknown'} at ${when(s.updatedAt)}.` : 'Using the server (.env) defaults.';
     }
 
     async function loadNight() {
@@ -358,15 +348,26 @@
         }
     }
 
-    const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body) });
+    // Lists the models on the AI_HOUSE_URL server and flags configured ones it doesn't have.
+    $('ngTest').addEventListener('click', async ev => {
+        ev.target.disabled = true;
+        $('ngTestMsg').textContent = 'Connecting…';
+        try {
+            const r = await api('/api/night-grading/settings/test-connection', json('POST'));
+            const missing = configured.filter(m => !r.models.includes(m));
+            $('ngTestMsg').textContent = `Connected in ${r.elapsedMs} ms. The server has ${r.models.length} model(s)`
+                + (r.models.length ? `: ${r.models.join(', ')}.` : '.')
+                + (missing.length ? ` Warning: not on this server: ${missing.join(', ')}. Fix AI_HOUSE_MODELS in .env.` : '');
+        } catch (e) {
+            $('ngTestMsg').textContent = `Could not connect: ${e.message}`;
+        }
+        ev.target.disabled = false;
+        loadStatus();
+    });
 
-    $('ngPreset').addEventListener('change', () => { applyPreset(true); loadModels(); });
-    $('ngUrl').addEventListener('change', loadModels);
-    $('ngTest').addEventListener('click', loadModels);
-    // Choosing a model changes nothing until Save; say so, since a dropdown alone looks like it did nothing.
-    $('nightFields').addEventListener('change', ev => {
-        if (ev.target.id !== 'ngTest') $('ngFormMsg').textContent = 'Unsaved changes: click Save to apply them.';
+    // Saving a dropdown or time does nothing on its own; say so.
+    $('nightFields').addEventListener('change', () => {
+        $('ngFormMsg').textContent = 'Unsaved changes: click Save to apply them.';
     });
 
     $('nightForm').addEventListener('submit', async ev => {
@@ -375,10 +376,7 @@
         try {
             fillForm(await api('/api/night-grading/settings', json('PUT', {
                 enabled: $('ngEnabled').checked, windowStart: $('ngStart').value, windowEnd: $('ngEnd').value,
-                zone: $('ngZone').value, preset: $('ngPreset').value, baseUrl: $('ngUrl').value,
-                primaryModel: $('ngPrimary').value, backupModel: $('ngBackup').value,
-                timeoutSeconds: Number($('ngTimeout').value), apiKey: $('ngKey').value,
-                clearApiKey: $('ngClearKey').checked })));
+                zone: $('ngZone').value, timeoutSeconds: Number($('ngTimeout').value) })));
             $('ngFormMsg').textContent = 'Saved.';
             loadStatus();
         } catch (e) {
@@ -388,19 +386,19 @@
 
     $('ngTestPrompt').addEventListener('click', async ev => {
         ev.target.disabled = true;
-        $('ngFormMsg').textContent = 'Asking the saved model (slow models can take minutes)…';
+        $('ngTestMsg').textContent = 'Asking the model (slow models can take minutes)…';
         try {
             const r = await api('/api/night-grading/settings/test-prompt', json('POST'));
-            $('ngFormMsg').textContent = `${r.model} answered in ${(r.elapsedMs / 1000).toFixed(1)} s${r.ok ? '' : ' (unexpected reply)'}.`;
+            $('ngTestMsg').textContent = `${r.model} answered in ${(r.elapsedMs / 1000).toFixed(1)} s${r.ok ? '' : ' (unexpected reply)'}.`;
         } catch (e) {
-            $('ngFormMsg').textContent = e.message;
+            $('ngTestMsg').textContent = e.message;
         }
         ev.target.disabled = false;
         loadStatus();
     });
 
     $('ngReset').addEventListener('click', async () => {
-        if (!confirm('Reset night grading settings to the server defaults? A saved API key is removed too.')) return;
+        if (!confirm('Reset the night grading schedule and timeout to the server (.env) defaults?')) return;
         try {
             fillForm(await api('/api/night-grading/settings', { method: 'DELETE' }));
             $('ngFormMsg').textContent = 'Reset to defaults.';

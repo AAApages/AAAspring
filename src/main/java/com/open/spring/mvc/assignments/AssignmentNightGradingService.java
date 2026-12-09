@@ -47,7 +47,7 @@ public class AssignmentNightGradingService {
 
     /** What the queue page shows about night grading. */
     public record Status(boolean enabled, String windowStart, String windowEnd, String zone, boolean windowOpen,
-            boolean running, String preset, boolean houseConfigured, boolean houseAvailable, Instant houseDownUntil,
+            boolean running, boolean houseConfigured, boolean houseAvailable, Instant houseDownUntil,
             List<String> models, Waiting waiting, RunSummary lastRun, Instant lastCheckAt) {
     }
 
@@ -271,7 +271,7 @@ public class AssignmentNightGradingService {
     public Status status() {
         AiHouseSettingsRepository.HouseSettings current = settings.current();
         return new Status(current.enabled(), current.windowStart(), current.windowEnd(), current.zone(),
-                settings.isNightWindowOpen(), worker != null, current.preset().name(), house.isConfigured(),
+                settings.isNightWindowOpen(), worker != null, house.isConfigured(),
                 house.isAvailable(), house.downUntil(), current.modelConfigured() ? current.models() : List.of(),
                 waiting(), lastRun, lastCheckAt);
     }
