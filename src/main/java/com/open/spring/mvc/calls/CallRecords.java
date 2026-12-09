@@ -96,8 +96,12 @@ public class CallRecords {
             return;
         }
         later(() -> {
+            // A write that waited behind a slow chat can run after the room's next call: its people
+            // joined after this one ended, so they are left out.
             List<CallAttendanceEntity> rows =
-                    attendance.findByCallRoomIdAndLeftAtGreaterThanEqualOrderByJoinedAtAsc(roomId, startedAt);
+                    attendance.findByCallRoomIdAndLeftAtGreaterThanEqualOrderByJoinedAtAsc(roomId, startedAt).stream()
+                            .filter(row -> endedAt == null || row.getJoinedAt() == null || !row.getJoinedAt().isAfter(endedAt))
+                            .toList();
             if (rows.isEmpty()) {
                 logger.warn("Call room {} ended with no attendance, so its chat gets no record of it", roomId);
                 return;

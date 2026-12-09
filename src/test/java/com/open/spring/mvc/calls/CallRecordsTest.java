@@ -15,6 +15,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -142,6 +143,30 @@ class CallRecordsTest {
         store.writeRecords();
 
         assertTrue(endedRecordIn(12L).contains("|Ada%20Lovelace:ROLE_STUDENT,Mr.%20Mortensen:ROLE_TEACHER|0]]"));
+    }
+
+    @Test
+    void anEndWrittenLateLeavesOutTheRoomsNextCall() {
+        CallRoomEntity room = store.service.openFor(ada, CallContextType.GROUP, "12", null);
+        CallParticipant adaIn = passFor("ada", "ROLE_STUDENT");
+        CallParticipant mortIn = passFor("mort", "ROLE_TEACHER");
+        joined(room, "c1", adaIn);
+        left(room, "c1", adaIn);
+        emptied();
+        Instant adaLeft = store.attendanceRows().get(0).getLeftAt();
+        // The first call's lines wait behind a slow chat write while the room's next call comes and goes.
+        joined(room, "c2", mortIn);
+        left(room, "c2", mortIn);
+        emptied();
+
+        store.writeRecords();
+
+        ArgumentCaptor<String> records = ArgumentCaptor.forClass(String.class);
+        verify(store.groupChats, times(4)).publishRecord(eq(12L), records.capture(), any());
+        String firstEnd = records.getAllValues().get(1);
+        assertTrue(firstEnd.startsWith("[[call:ended|"), firstEnd);
+        assertTrue(firstEnd.endsWith("|" + adaLeft + "|Ada%20Lovelace:ROLE_STUDENT|0]]"),
+                "only the first call's people, and it ended when Ada left: " + firstEnd);
     }
 
     @Test
