@@ -1,5 +1,6 @@
 package com.open.spring.mvc.toolchain;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,6 +27,8 @@ import org.springframework.web.server.ResponseStatusException;
 @Component
 public class ToolchainStationRules {
     public static final String BOSS_STATION = "integration-summit";
+    /** The station that opens the trail; on the update OSes it first checks the system is updated. */
+    public static final String FIRST_STATION = "terminal-town-gate";
 
     /** One piece of evidence from the agent. */
     public record Evidence(String id, Integer exitCode, String output) {}
@@ -40,10 +43,28 @@ public class ToolchainStationRules {
         List.of("terminal-town-gate", "compiler-canyon-forge", "editor-isle-tower", "git-village-hall");
 
     private final Map<String, List<Rule>> stations = new LinkedHashMap<>();
+    private final List<Rule> systemUpdateRules;
+    private final List<String> systemUpdateOs;
 
-    /** projectFolder is where the first station tells students to clone pages, e.g. opencs/pages. */
-    public ToolchainStationRules(@Value("${toolchain.project-folder}") String projectFolder) {
-        stations.put("terminal-town-gate", List.of(
+    /**
+     * projectFolder is where the first station tells students to clone pages, e.g. opencs/pages.
+     * systemUpdateOs lists the agent OS names (linux, wsl, ...) that must show an updated system
+     * at the first station, no more than systemUpdateMaxAge after their last apt update.
+     */
+    public ToolchainStationRules(@Value("${toolchain.project-folder}") String projectFolder,
+            @Value("${toolchain.system-update-os}") List<String> systemUpdateOs,
+            @Value("${toolchain.system-update-max-age}") Duration systemUpdateMaxAge) {
+        this.systemUpdateOs = List.copyOf(systemUpdateOs);
+        long maxAgeSeconds = systemUpdateMaxAge.toSeconds();
+        systemUpdateRules = List.of(
+            // The agent sends how many seconds ago apt last refreshed its package lists.
+            new Rule("apt-lists-refreshed", "Package lists updated (sudo apt update)",
+                output -> isWholeNumberAtMost(output, maxAgeSeconds),
+                "Run: sudo apt update"),
+            // The agent sends apt-get -s upgrade's summary line; "0 upgraded" means nothing is waiting.
+            rule("apt-upgrades", "Updates installed (sudo apt upgrade)", "^0 upgraded,",
+                "Run: sudo apt upgrade -y"));
+        stations.put(FIRST_STATION, List.of(
             rule("working-folder", "Working folder", "^(?:/|[A-Za-z]:[\\\\/]|\\\\\\\\)\\S*",
                 "Run the agent from a terminal so it can read your current folder."),
             rule("pages-clone", "Cloned pages into " + projectFolder, endsWithFolder(projectFolder),
@@ -89,6 +110,14 @@ public class ToolchainStationRules {
         return "(?:^|[\\\\/])" + String.join("[\\\\/]", parts) + "[\\\\/]?$";
     }
 
+    /** True when the output is a number of seconds from 0 up to the limit. */
+    private static boolean isWholeNumberAtMost(String output, long limit) {
+        if (!output.matches("\\d{1,18}")) {
+            return false; // not a count of seconds, e.g. an error message
+        }
+        return Long.parseLong(output) <= limit;
+    }
+
     private static Rule rule(String id, String label, String regex, String fix) {
         Pattern pattern = Pattern.compile(regex, Pattern.CASE_INSENSITIVE | Pattern.MULTILINE);
         return new Rule(id, label, output -> pattern.matcher(output).find(), fix);
@@ -105,8 +134,20 @@ public class ToolchainStationRules {
         return stationId != null && stations.containsKey(stationId);
     }
 
-    /** Checks every rule of the station; a check the agent did not send fails. */
-    public List<CheckResult> evaluate(String stationId, List<Evidence> evidence) {
+    /** The station's rules for this OS: the first station starts with the system update on the update OSes. */
+    private List<Rule> rulesFor(String stationId, String os) {
+        List<Rule> rules = new ArrayList<>();
+        boolean opensTheTrail = FIRST_STATION.equals(stationId);
+        boolean osMustBeUpdated = os != null && systemUpdateOs.contains(os);
+        if (opensTheTrail && osMustBeUpdated) {
+            rules.addAll(systemUpdateRules); // update first, before any other check
+        }
+        rules.addAll(stations.getOrDefault(stationId, List.of()));
+        return rules;
+    }
+
+    /** Checks every rule of the station for the agent's OS; a check the agent did not send fails. */
+    public List<CheckResult> evaluate(String stationId, String os, List<Evidence> evidence) {
         Map<String, Evidence> byId = new LinkedHashMap<>();
         for (Evidence item : evidence) {
             if (item != null && item.id() != null) {
@@ -114,7 +155,7 @@ public class ToolchainStationRules {
             }
         }
         List<CheckResult> results = new ArrayList<>();
-        for (Rule rule : stations.getOrDefault(stationId, List.of())) {
+        for (Rule rule : rulesFor(stationId, os)) {
             Evidence item = byId.get(rule.id());
             if (item == null) {
                 results.add(new CheckResult(rule.id(), rule.label(), false, "The agent did not send this check. Update the agent and run it again."));
