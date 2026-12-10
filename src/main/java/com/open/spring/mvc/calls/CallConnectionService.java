@@ -16,7 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * What a change in a call's room means, as Spring's connection to the room (GaleneModerators) hears
  * it: presence, attendance and the room's state, the group chat's notice, the room's people
- * (CallDirectory), and then the safety rules (CallSupervisor, on its own thread). Each new
+ * (CallDirectory), and then the safety rules (CallSupervisor, on its own thread). A call's start
+ * and end are recorded in its chat (CallRecords). Each new
  * connection is checked first. Someone Spring gave no pass to is sent out to ask for one (REJOIN);
  * someone removed, paused, or whom the rules would make wait is sent out with that reason, so a
  * pass reused after things changed gets nobody in. A call ends a short while after its last person
@@ -44,10 +45,11 @@ public class CallConnectionService implements GaleneEvents {
     private final CallPolicySettings policy;
     private final CallsProperties properties;
     private final CallScheduler scheduler;
+    private final CallRecords records;
 
     public CallConnectionService(CallRoomJpaRepository rooms, CallPresence presence, CallAttendanceService attendance,
             CallSupervisor supervisor, CallDirectory directory, GaleneModerators moderators, CallEvents events,
-            CallPolicySettings policy, CallsProperties properties, CallScheduler scheduler) {
+            CallPolicySettings policy, CallsProperties properties, CallScheduler scheduler, CallRecords records) {
         this.rooms = rooms;
         this.presence = presence;
         this.attendance = attendance;
@@ -58,6 +60,7 @@ public class CallConnectionService implements GaleneEvents {
         this.policy = policy;
         this.properties = properties;
         this.scheduler = scheduler;
+        this.records = records;
     }
 
     /**
@@ -121,7 +124,7 @@ public class CallConnectionService implements GaleneEvents {
         endCall(room);
     }
 
-    // What ending a call does once its people are cleared: holds, attendance, the room's state and the chat's notice.
+    // What ending a call does once its people are cleared: holds, attendance, the room's state, the chat's notice and its record.
     private void endCall(CallRoomEntity room) {
         String roomName = room.getRoomName();
         supervisor.forget(roomName);
@@ -131,6 +134,7 @@ public class CallConnectionService implements GaleneEvents {
             room.setEndedAt(Instant.now());
             rooms.save(room);
             events.ended(room);
+            records.ended(room);
         }
     }
 
@@ -167,6 +171,7 @@ public class CallConnectionService implements GaleneEvents {
             room.setStartedAt(Instant.now());
             room.setEndedAt(null);
             rooms.save(room);
+            records.started(room, joining);
         }
         return true;
     }

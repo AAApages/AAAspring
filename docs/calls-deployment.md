@@ -6,6 +6,48 @@ and keeps a connection of its own to each call, so Galène needs no accounts and
 This guide sets one up and turns calls on. How the calls code works is in
 [calls-architecture.md](calls-architecture.md).
 
+## Production with Docker
+
+This does steps 1 to 3 below for you, on Spring's server or a server of its own. Do it in this order.
+
+1. **DNS:** point `galene.opencodingsociety.com` at the server.
+2. **Firewall** (AWS security group): open 80/TCP, 443/TCP, 1194/TCP and UDP, and 40000-49999/UDP.
+3. **`.env`** in the Spring directory. Make the key with the command in step 2 below. `GALENE_TURN` is
+   the server's public IP, which a cloud server behind NAT can't find for itself:
+
+   ```text
+   GALENE_URL=https://galene.opencodingsociety.com
+   GALENE_KEY=<the key>
+   GALENE_TURN=<public IP>:1194
+   calls.enabled=true
+   ```
+
+4. **Start Galène.** It stops with a message if a value is missing or malformed:
+
+   ```bash
+   docker compose --env-file .env -f galene/docker-compose.yml up -d --build
+   ```
+
+5. **HTTPS:** copy `nginx_galene.conf` into nginx's sites, then:
+
+   ```bash
+   sudo certbot --nginx -d galene.opencodingsociety.com
+   ```
+
+6. **Rebuild Spring** so it reads `.env`. A plain `docker compose restart` doesn't:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+7. **Check:** signed in on the Pages site, `GET /api/calls/live` answers `[]`, not
+   `404 {"reason":"calls_disabled"}`.
+8. **Turn on the page:** set `enabled: true` under `calls:` in the Pages `_config.yml`, then try a
+   call (step 5 below).
+
+A server of its own needs only this repo's `galene` directory, `nginx_galene.conf` and a `.env` with
+the first three lines; steps 6 to 8 still happen on Spring and Pages.
+
 ## 1. Build Galène
 
 Galène is one Go program. Build it at the release tag (Go 1.24 or later):
@@ -95,6 +137,33 @@ Open a call from a group on the Pages site in two browsers: one signed in as a t
 student. Both should see each other, and Spring's log should show no `Galène refused Spring's pass`
 or `connection to Galène ... failed` lines. A refused pass means the key differs between
 `groups/ocs.json` and `GALENE_KEY`.
+
+## Settings and their defaults
+
+The defaults are in `application.properties`; set any of these in `.env` to change it. Only the first
+three are needed to turn calls on.
+
+| Setting | Default | What it changes |
+|---|---|---|
+| `calls.enabled` | `false` | Off: every `/api/calls` route answers 404 and no table is made. |
+| `calls.galene.url` (`GALENE_URL`) | empty | Where browsers reach Galène. Empty: a pass request answers 503. |
+| `calls.galene.key` (`GALENE_KEY`) | empty | The key Spring signs passes with, the same one as in `groups/ocs.json`. |
+| `GALENE_TURN` | none | Galène's relay, `<public IP>:1194`. Read by Galène's container, not by Spring. |
+| `calls.galene.group` | `ocs` | Galène's group that holds every call. |
+| `calls.allowed-origins` | the Pages sites and local ports | Pages that may call `/api/calls`. |
+| `calls.purposes` | `meeting,standup` | What a call can be for. |
+| `calls.token-ttl-seconds` | `60` | How long a pass works for joining. |
+| `calls.attendance-days` | `30` | Days attendance is kept before it is deleted at night. A call's record in its chat stays. |
+| `calls.policy.supervisor-roles` | `ROLE_TEACHER,ROLE_ADMIN` | Who supervises, and may join any call. |
+| `calls.policy.supervised-roles` | `ROLE_MENTOR` | Adults who need a supervisor in the call with students. |
+| `calls.policy.minor-roles` | `ROLE_STUDENT` | Students. |
+| `calls.policy.moderator-roles` | `ROLE_TEACHER,ROLE_ADMIN` | Who may pause, remove or end. |
+| `calls.policy.supervisor-grace-seconds` | `0` | How long a mentor stays after the last teacher leaves. |
+| `calls.policy.one-adult-one-minor` | `ALLOW_AND_LIST` | `REQUIRE_SECOND_ADULT` makes one adult alone with one student wait. |
+
+A mentor on a capstone team waits until a teacher joins their call. `calls.policy.supervised-roles` is
+the one setting that changes that: without `ROLE_MENTOR` in it, a mentor counts as a student. That is
+a choice about students' safety for the school to make, so the default keeps the rule.
 
 ## Turning calls off
 

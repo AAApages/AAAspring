@@ -44,6 +44,8 @@ public final class GaleneTokens {
         return sign(properties, MODERATOR, room, List.of("op"));
     }
 
+    // single() keeps "aud" a plain string, the form Galene's tokens use; jjwt's replacement writes an array.
+    @SuppressWarnings("deprecation")
     private static String sign(CallsProperties properties, String subject, String room, List<String> permissions) {
         CallsProperties.Galene galene = properties.getGalene();
         Instant now = Instant.now();

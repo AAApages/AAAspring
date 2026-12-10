@@ -1,5 +1,6 @@
 package com.open.spring.mvc.calls;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -159,8 +160,38 @@ class CallApiHttpTest {
                 .andExpect(jsonPath("$.contextType").value("GROUP"))
                 .andExpect(jsonPath("$.contextKey").value("12"))
                 .andExpect(jsonPath("$.purpose").value("standup"))
+                .andExpect(jsonPath("$.chat.contextType").value("GROUP"))
+                .andExpect(jsonPath("$.chat.contextKey").value("12"))
                 .andExpect(jsonPath("$.roomName").doesNotExist())
                 .andExpect(jsonPath("$.createdByUid").doesNotExist());
+    }
+
+    @Test
+    void aDirectMessagesCallKeepsItsRecordInTheConversation() throws Exception {
+        Person lin = store.person(5, "lin", "ROLE_USER", "ROLE_STUDENT");
+        store.conversation(34, lin, store.person(6, "sam", "ROLE_USER", "ROLE_STUDENT"));
+        mvc.perform(fromPages(post("/api/calls")).principal(CallTestStore.login(lin)).content(openBody("DM", "34", null)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.chat.contextType").value("DM"))
+                .andExpect(jsonPath("$.chat.contextKey").value("34"));
+    }
+
+    @Test
+    void aCoursesCallKeepsItsRecordInTheClassGroupsChat() throws Exception {
+        store.group(20, "CSA", store.person(7, "kai", "ROLE_USER", "ROLE_STUDENT"));
+        mvc.perform(fromPages(post("/api/calls")).principal(teacher).content(openBody("COURSE", "csa", null)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contextKey").value("CSA"))
+                .andExpect(jsonPath("$.chat.contextType").value("GROUP"))
+                .andExpect(jsonPath("$.chat.contextKey").value("20"));
+    }
+
+    @Test
+    void aCourseWithNoClassGroupHasNoChat() throws Exception {
+        mvc.perform(fromPages(post("/api/calls")).principal(teacher).content(openBody("COURSE", "csp", null)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contextKey").value("CSP"))
+                .andExpect(jsonPath("$.chat").value(nullValue()));
     }
 
     @Test

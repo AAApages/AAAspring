@@ -92,6 +92,14 @@ Java 21 or higher is requirement using VSCode tooling.
 person.default-password=${DEFAULT_PASSWORD:DefaultPassword123!}
 ```
 
+- Video calls are off by default (`calls.enabled=false`), so a server without a Galène server is unchanged. To turn them on, set `GALENE_URL`, `GALENE_KEY` and `GALENE_TURN` and `calls.enabled=true` in `.env`. The steps, and every calls setting with its default, are in [docs/calls-deployment.md](docs/calls-deployment.md).
+
+```text
+calls.enabled=false
+calls.galene.url=${GALENE_URL:}
+calls.galene.key=${GALENE_KEY:}
+```
+
 - Modify `application.properties` ports to be unique for your indivdual project.
 
 ```text
@@ -223,11 +231,12 @@ PUSH_VAPID_PRIVATE_KEY=
 # The PUSH subject mailto should be in application properties to avoid errors, override can be shown here and commented out
 PUSH_VAPID_SUBJECT=mailto:admin@opencodingsociety.com
 
-# Video Galène, an open source video call server under the MIT license
-# The URL should be in application.properties to avoid errors, override can be shown here and commented out
-GALENE_URL=http://127.0.0.1:8443
-# How do we get a GALENE Key?
-GALENE_KEY=<key> 
+# Video calls (optional), on a Galène server (MIT). Calls are off without these.
+# Setup: docs/calls-deployment.md. Make the key with:
+#   openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
+# GALENE_URL=https://galene.opencodingsociety.com
+# GALENE_KEY=
+# GALENE_TURN=<public IP>:1194
 # calls.enabled=true
 ```
 

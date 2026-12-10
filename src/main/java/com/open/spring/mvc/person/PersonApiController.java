@@ -495,7 +495,6 @@ public class PersonApiController {
         person.setRoles(new ArrayList<>(List.of(defaultRole.getName())));
 
         // Non-critical feature entities should be created lazily in their own flows.
-        person.setBanks(null);
         person.setTimeEntries(null);
 
         try {
@@ -940,12 +939,10 @@ public class PersonApiController {
             // Iterate through each key in the incoming stats
             for (String key : stat_map.keySet()) {
                 // Extract the stats for this key from the incoming stats
-                Map<String, Object> incomingStats = (Map<String, Object>) stat_map.get(key);
+                Map<String, Object> attributeMap = asObjectMap(stat_map.get(key));
 
                 // Extract the date and attributes from the incoming stats
-                String date = (String) incomingStats.get("date");
-                Map<String, Object> attributeMap = new HashMap<>(incomingStats);
-                attributeMap.remove("date");
+                String date = (String) attributeMap.remove("date");
 
                 // New key test.
                 if (!existingStats.containsKey(key)) {
@@ -957,9 +954,10 @@ public class PersonApiController {
                 if (existingStats.get(key).containsKey(date)) { // Existing date, update the attributes
                     // Make a map inside of existingStats to hold the current attributes for the
                     // date
-                    Map<String, Object> existingAttributes = (Map<String, Object>) existingStats.get(key).get(date);
+                    Map<String, Object> existingAttributes = asObjectMap(existingStats.get(key).get(date));
                     // Combine the existing attributes with these new attributes
                     existingAttributes.putAll(attributeMap);
+                    existingStats.get(key).put(date, existingAttributes);
                 } else { // New date, add the new date and attributes
                     existingStats.get(key).put(date, attributeMap);
                 }
@@ -974,6 +972,13 @@ public class PersonApiController {
         }
         // return Bad ID
         return new ResponseEntity<>(HttpStatus.NOT_FOUND);
+    }
+
+    /** Copies a JSON object into a typed map; its keys are always strings. */
+    private static Map<String, Object> asObjectMap(Object json) {
+        Map<String, Object> map = new HashMap<>();
+        ((Map<?, ?>) json).forEach((name, value) -> map.put((String) name, value));
+        return map;
     }
 
     /**

@@ -27,6 +27,7 @@ created, and nothing runs at night. Nothing changes on a server until someone tu
 | `CallModerationService` | A moderator pausing, resuming or removing someone, or ending the call. |
 | `CallAttendanceService` | Attendance rows, and the nightly clean-up. |
 | `CallEvents`, `CallEvent` | "A call is live" frames on the group's or DM's chat topic. |
+| `CallRecords`, `CallRecord` | Each call's start and end as lines in its chat, so the chat keeps a record of its calls. |
 | `CallLiveService` | The live calls a person may join, for course pages. |
 | `CallPolicy` | The safety rules, as pure functions of the settings and who is connected. |
 | `CallPresence` | Who is connected to each room (by Galène connection) and who was removed, in memory, and who each pass was made for. |
@@ -57,7 +58,7 @@ connects to Galène. Errors are `{"reason": ...}`.
 
 | Route | Answers |
 |---|---|
-| `POST /api/calls` `{"contextType":"GROUP","contextKey":"12","purpose":"standup"}` | 200 `{"id","state","title","contextType","contextKey","purpose","participantCount","paused"}`; 400 `UNKNOWN_CONTEXT_TYPE`, `UNKNOWN_PURPOSE` or `invalid_body`; 403 `NOT_A_MEMBER`; 404 `UNKNOWN_CONTEXT` (no such group or DM, or a course not in `courses.class-groups`) |
+| `POST /api/calls` `{"contextType":"GROUP","contextKey":"12","purpose":"standup"}` | 200 `{"id","state","title","contextType","contextKey","purpose","participantCount","paused","chat"}`; 400 `UNKNOWN_CONTEXT_TYPE`, `UNKNOWN_PURPOSE` or `invalid_body`; 403 `NOT_A_MEMBER`; 404 `UNKNOWN_CONTEXT` (no such group or DM, or a course not in `courses.class-groups`) |
 | `GET /api/calls/{id}` | 200 the same fields; 403 `NOT_A_MEMBER`; 404 `CALL_NOT_FOUND` |
 | `POST /api/calls/{id}/token` | 200 `{"url","group","token","expiresIn":60,"canModerate"}`; 403 `WAITING_FOR_SUPERVISOR`, `WAITING_FOR_SECOND_ADULT`, `PAUSED`, `REMOVED` or `NOT_A_MEMBER`; 503 `MEDIA_UNAVAILABLE` while `calls.galene.*` isn't set or Galène doesn't answer |
 | `POST /api/calls/{id}/participants/{identity}/pause`, `/resume`, `/remove` | 204; 403 `NOT_A_MODERATOR`; 404 `PARTICIPANT_NOT_FOUND` (pause someone not connected, resume someone nobody paused); 409 `WAITING_FOR_SUPERVISOR` (resume while the rules would keep them waiting; the pause is over anyway); 503 `MEDIA_UNAVAILABLE` |
@@ -73,6 +74,9 @@ connects to Galène. Errors are `{"reason": ...}`.
 - `title` is the group's or course's name, and `null` for a DM, whose page names it.
 - `state` is `IDLE` or `LIVE`; `participantCount` counts people, not tabs. `paused` is true while a
   moderator holds the person asking; their page waits in the lobby and asks again.
+- `chat` is the chat that keeps the call's record, which the page shows beside the call:
+  `{"contextType":"GROUP","contextKey":"12"}` for a group, the DM itself for a DM, and the class
+  group's chat for a course (`null` when the course has no class group). See "A record in the chat".
 - The room's name (a random UUID) and who first opened the room are never sent; the token's
   `group` is the room's name on Galène, `<calls.galene.group>/<room name>`.
 - Two people opening a context's first room at the same moment both get the same room: the unique
@@ -94,6 +98,11 @@ person counts as the first of these their roles match: a supervisor (`ROLE_TEACH
   adults should join before a student who is alone in the room.
 - A person a moderator removed gets no new pass for that call (403 `REMOVED`), and one a moderator
   paused gets none until resumed (403 `PAUSED`).
+
+A mentor on a capstone team still waits until a teacher is in the call. `calls.policy.supervised-roles`
+is the one setting that changes that: without `ROLE_MENTOR` in it, a mentor counts by their
+`ROLE_STUDENT`, like a student, for every rule (the rules no longer see them as an adult, and calls
+stop labelling them Mentor). That choice is the teacher's, and needs no code.
 
 Before it reads who is connected, Spring joins the room itself (`GaleneModerators.ready`, below),
 so the rules read who is really there; if Galène doesn't answer within 5 seconds the answer is
@@ -184,6 +193,41 @@ frame on a group topic: a page that shows "live" asks `GET /api/calls/{id}` firs
 no frame; course pages ask `GET /api/calls/live?course=`. A supervisor may join any room, so
 supervisors see every live call there, with the one-adult-one-minor calls marked `oneOnOne`.
 
+## A record in the chat
+
+Each call leaves two lines in its chat (`CallRecords`): one when its room turns `LIVE` ("started a
+call"), and one when it ends, with how long it ran and who was there with their roles. A group's call
+is recorded in the group's chat and a DM's in the DM. A course's call goes in its class group's chat
+(the group named after the course, whose members are the call's), so a course call has a chat beside
+it too. Whoever started the call writes both lines; the end comes from the call's attendance (the
+first to join started it, and it ran until the last person left), so it is right after a restart.
+
+A line is a plain-text marker in a message's body, like a reply's `[[reply:...]]`, which Messages
+draws as one line (`CallRecord`):
+
+```text
+[[call:started|<room id>|<GROUP, DM or COURSE>|<context key>]]
+[[call:ended|<room id>|<type>|<key>|<started at>|<ended at>|<people>|<how many more>]]
+```
+
+The type and key say which call page the line's Join opens. People are `name:roles` (roles
+comma-separated), first to join first, each URL-encoded the way a page's `decodeURIComponent` reads
+them, so no name can end the marker. As many as fit in a DM's 2,000 characters are listed, and the
+last field counts the rest.
+
+- Only Spring writes these. A person's message or edit with `[[call:` in it is refused (400), and a
+  record can't be edited or deleted, even by the person it was written for (403), in a group's chat
+  and in a DM.
+- A group's line goes through `GroupChatRealtimeService.publishRecord`, which saves it under the
+  group's lock and sends it like any message. A DM's goes through `DirectMessageService.postRecord`,
+  which doesn't mark the DM read for its author, and only a call's start reaches the others' phones
+  ("started a call"; the push leaves the marker out).
+- The lines are written once the change is saved, on a thread of their own (`calls-records`), so a
+  chat that can't be written never holds up the call or the safety rules. Like attendance, a line
+  that fails is logged and the call goes on.
+- A line stays as long as the chat does. Attendance rows are still deleted after
+  `calls.attendance-days`.
+
 ## Persistence
 
 - `call_room`: `context_type` and `context_key` unique together, and `room_name` unique.
@@ -212,6 +256,9 @@ On SQLite, Hibernate reports a unique-key failure as `JpaSystemException`; on My
   catching up after a dropped connection or a restart, and a call ending.
 - `CallDirectoryTest`: the room's people as pages get them.
 - `CallEventsTest`: the chat frames and their topics.
+- `CallRecordTest`, `CallRecordsTest`: the record's marker, and when and where each call's lines are
+  written. `GroupChatCallRecordTest` and `DirectMessageCallRecordTest` check that only Spring writes
+  them and that nobody can change one.
 - `CallPolicyTest`, `CallSupervisorTest`: the safety rules, and sending a mentor to the lobby during
   a call (with a scheduler and clock the test moves, `ManualCallScheduler`).
 - `CallPresenceTest`, `CallIdentityTest`, `GaleneTokensTest`: presence, identities and passes.

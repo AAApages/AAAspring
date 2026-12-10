@@ -95,6 +95,7 @@ class AiProviderClientTest {
         when(response.body()).thenReturn("{\"error\":{\"message\":\"bad request\"}}");
         assertFalse(assertThrows(AiProviderFailure.class, () -> client.generate(AiProvider.gemini, "key", "prompt")).isOperational());
     }
+    @SuppressWarnings("unchecked")
     @Test void timeoutFallsBackAndInterruptStopsWithoutLeakingCause() throws Exception {
         when(http.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
             .thenThrow(new HttpTimeoutException("fake-secret"));

@@ -17,6 +17,13 @@ public interface CallAttendanceJpaRepository extends JpaRepository<CallAttendanc
 
     List<CallAttendanceEntity> findByCallRoomIdAndLeftAtIsNull(Long callRoomId);
 
+    /**
+     * The rows of a call that has ended, first to join first: everyone who left at or after it
+     * started. Ending a call closes every row (CallAttendanceService.roomFinished), and an earlier
+     * call's rows all closed before this one started.
+     */
+    List<CallAttendanceEntity> findByCallRoomIdAndLeftAtGreaterThanEqualOrderByJoinedAtAsc(Long callRoomId, Instant since);
+
     @Modifying
     @Transactional
     @Query("DELETE FROM CallAttendanceEntity a WHERE a.joinedAt < :cutoff")

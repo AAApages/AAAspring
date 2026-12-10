@@ -32,11 +32,12 @@ public class CallApiRestController {
     public record OpenRequest(String contextType, String contextKey, String purpose) {}
 
     /**
-     * A room as the call page sees it, with how many people are connected and whether a moderator
-     * paused the person asking; its name on Galène and who opened it stay in Spring.
+     * A room as the call page sees it, with how many people are connected, whether a moderator
+     * paused the person asking, and the chat that keeps the call's record, which the page shows
+     * beside it (null for a course with no class group); its name on Galène and who opened it stay in Spring.
      */
     public record CallView(Long id, String state, String title, String contextType, String contextKey, String purpose,
-            int participantCount, boolean paused) {
+            int participantCount, boolean paused, CallRecords.Chat chat) {
     }
 
     private final CallsProperties properties;
@@ -47,10 +48,11 @@ public class CallApiRestController {
     private final CallLiveService live;
     private final CallPresence presence;
     private final PersonJpaRepository people;
+    private final CallRecords records;
 
     public CallApiRestController(CallsProperties properties, CallRequestGuard guard, CallRoomService rooms,
             CallTokenService tokens, CallModerationService moderation, CallLiveService live, CallPresence presence,
-            PersonJpaRepository people) {
+            PersonJpaRepository people, CallRecords records) {
         this.properties = properties;
         this.guard = guard;
         this.rooms = rooms;
@@ -59,12 +61,13 @@ public class CallApiRestController {
         this.live = live;
         this.presence = presence;
         this.people = people;
+        this.records = records;
     }
 
     private CallView view(CallRoomEntity room, Person person) {
         return new CallView(room.getId(), room.getState().name(), room.getTitle(), room.getContextType().name(),
                 room.getContextKey(), room.getPurpose(), presence.present(room.getRoomName()).size(),
-                tokens.isPaused(person, room));
+                tokens.isPaused(person, room), records.chatOf(room.getContextType(), room.getContextKey()).orElse(null));
     }
 
     /**
