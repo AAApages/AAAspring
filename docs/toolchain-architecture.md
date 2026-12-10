@@ -30,6 +30,10 @@ Follow the API exchange from session creation through server evaluation and game
 
 One pairing covers the trail, so the game can request later station checks without pairing again. Before running any local command, the agent must require both explicit student confirmation and its own confirmation that the requested station maps to predefined checks. Pairing is not blanket approval. This approval gate belongs to the local agent and is not enforced by the Spring API. The agent must not accept executable commands from the server.
 
+After a failed check the agent keeps watching that one station: it re-runs only the failed predefined checks and submits the station's evidence again when an answer changes, which is the `FAILED --> VERIFIED` transition below. The student's request for that station covers these re-runs. Watching ends when the station passes, the game asks about another station, or 30 minutes go by, and `--no-watch` turns it off. The agent does not read shell history or keystrokes.
+
+Each failed `CheckResult` carries a `detail` (the general fix) and a `reason` (what was wrong in this student's evidence: command not found, timed out, the first line of the error, or the unexpected answer). Credentials inside URLs are removed by the agent and again by `ToolchainStationRules`.
+
 Pairing codes and agent tokens are credentials: only their hashes are stored, and raw values must not be logged or shared. Their configured lifetimes are described below. The earlier macOS zsh shell helper is separate; it observes selected commands in an interactive shell but does not pair with the game or report station results.
 
 ### Pairing and station-check architecture
