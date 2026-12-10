@@ -8,6 +8,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 
+import com.open.spring.mvc.calls.CallRecord;
 import com.open.spring.mvc.groups.GroupChatIdentityService.AuthenticatedIdentity;
 import com.open.spring.mvc.person.Person;
 import com.open.spring.mvc.reactions.ChatType;
@@ -40,7 +41,21 @@ public class GroupChatRealtimeService {
         if ((message == null || message.isBlank()) && (image == null || image.isBlank())) {
             throw new IllegalArgumentException("Message or image must be provided");
         }
+        if (CallRecord.isIn(message)) {
+            throw new IllegalArgumentException("A message can't hold a call's record");
+        }
+        return publish(groupId, group, message, image, identity);
+    }
 
+    /**
+     * A call's start or end, which Spring writes into the chat for the person who started it
+     * (CallRecords): saved and sent like a message, under the same lock.
+     */
+    public List<GroupChatMessage> publishRecord(Long groupId, String record, AuthenticatedIdentity author) {
+        return publish(groupId, getGroupOrThrow(groupId), record, null, author);
+    }
+
+    private List<GroupChatMessage> publish(Long groupId, Groups group, String message, String image, AuthenticatedIdentity identity) {
         String date = Instant.now().toString();
 
         GroupChatMessage persisted = new GroupChatMessage(identity.getDisplayName(), identity.getUid(), message, date, image);

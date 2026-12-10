@@ -92,6 +92,14 @@ Java 21 or higher is requirement using VSCode tooling.
 person.default-password=${DEFAULT_PASSWORD:DefaultPassword123!}
 ```
 
+- Video calls are off by default (`calls.enabled=false`), so a server without a Galène server is unchanged. To turn them on, set `GALENE_URL`, `GALENE_KEY` and `GALENE_TURN` and `calls.enabled=true` in `.env`. The steps, and every calls setting with its default, are in [docs/calls-deployment.md](docs/calls-deployment.md).
+
+```text
+calls.enabled=false
+calls.galene.url=${GALENE_URL:}
+calls.galene.key=${GALENE_KEY:}
+```
+
 - Modify `application.properties` ports to be unique for your indivdual project.
 
 ```text
