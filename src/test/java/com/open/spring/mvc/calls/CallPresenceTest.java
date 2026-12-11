@@ -126,4 +126,44 @@ class CallPresenceTest {
         assertEquals(Set.of("id-ada"), presence.removed("room-1"));
         assertTrue(presence.removed("room-2").isEmpty());
     }
+
+    @Test
+    void aDisplaysPassIsRememberedApartFromPeoplesPasses() {
+        presence.rememberDisplay("id-display");
+
+        assertTrue(presence.isDisplay("id-display"));
+        assertFalse(presence.isDisplay("id-ada"));
+        assertNull(presence.holderOf("id-display"));
+    }
+
+    @Test
+    void theDisplayShowsOnePersonsShareUntilAModeratorChangesItOrTheCallEnds() {
+        presence.joined("room-1", "c1", ADA);
+        presence.joined("room-1", "c2", NIKO);
+        assertTrue(presence.showIfPresent("room-1", "id-ada"));
+        assertTrue(presence.showIfPresent("room-1", "id-niko"));
+        assertEquals("id-niko", presence.shown("room-1"));
+        assertNull(presence.shown("room-2"));
+
+        assertFalse(presence.hide("room-1", "id-ada"), "Ada's share wasn't on it");
+        assertEquals("id-niko", presence.shown("room-1"));
+        assertTrue(presence.hide("room-1", "id-niko"));
+        assertNull(presence.shown("room-1"));
+
+        presence.showIfPresent("room-1", "id-ada");
+        presence.clear("room-1");
+        assertNull(presence.shown("room-1"));
+    }
+
+    @Test
+    void aPickIsKeptOnlyForSomeoneInTheCall() {
+        assertFalse(presence.showIfPresent("room-1", "id-ada"), "Ada isn't connected");
+        assertNull(presence.shown("room-1"));
+
+        // A pick that comes just after the call ended isn't kept for the room's next call.
+        presence.joined("room-1", "c1", ADA);
+        presence.clear("room-1");
+        assertFalse(presence.showIfPresent("room-1", "id-ada"));
+        assertNull(presence.shown("room-1"));
+    }
 }

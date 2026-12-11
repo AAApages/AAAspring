@@ -22,7 +22,9 @@ import org.springframework.transaction.annotation.Transactional;
  * someone removed, paused, or whom the rules would make wait is sent out with that reason, so a
  * pass reused after things changed gets nobody in. A call ends a short while after its last person
  * leaves, so reloading the page doesn't end it. Rooms Spring didn't make are ignored. Attendance is a
- * record, not part of the rules: when it can't be written, the room carries on.
+ * record, not part of the rules: when it can't be written, the room carries on. A room display
+ * (CallTokenService.displayFor) only watches: it is never counted, recorded, listed or checked, so
+ * a classroom TV signed in as a teacher never stands in for the teacher.
  */
 @Service
 public class CallConnectionService implements GaleneEvents {
@@ -151,8 +153,11 @@ public class CallConnectionService implements GaleneEvents {
         }
     }
 
-    // A new connection: true when it counts as in the room, false when Spring sent it out.
+    // A new connection: true when it counts as in the room, false when Spring sent it out or it is a display.
     private boolean arrive(CallRoomEntity room, String connection, String identity) {
+        if (presence.isDisplay(identity)) {
+            return false; // it only watches: the call, its people and its rules stay as they were
+        }
         String roomName = room.getRoomName();
         CallParticipant who = presence.holderOf(identity);
         if (who == null) {
