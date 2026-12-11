@@ -216,6 +216,13 @@ public class SecurityConfig {
                             .hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT", "ROLE_ASSIGNMENT_SYNC")
                         // =============================================
 
+                        // ========== SIMILARITY SCAN ==========
+                        // Reads every student's work and spends the teacher's own AI key, so teachers and
+                        // admins only; student teachers and graders are refused here and in the service.
+                        .requestMatchers("/api/assignments/*/similarity", "/api/assignments/*/similarity/**")
+                            .hasAnyAuthority("ROLE_TEACHER", "ROLE_ADMIN")
+                        // =====================================
+
                         // ========== ASSIGNMENT SUBMISSION ==========
                         // Submission authors must be authenticated before their personal AI keys can be used.
                         .requestMatchers(HttpMethod.POST, "/api/submissions/**").authenticated()
@@ -298,6 +305,8 @@ public class SecurityConfig {
         policy.put("POST /api/face/register", "ROLE_USER|ROLE_STUDENT|ROLE_TEACHER|ROLE_ADMIN");
         policy.put("/api/face/**", "ROLE_TEACHER|ROLE_ADMIN");
         policy.put("POST /api/assignments/auto-create", "ROLE_USER|ROLE_ADMIN|ROLE_TEACHER|ROLE_STUDENT|ROLE_ASSIGNMENT_SYNC");
+        policy.put("/api/assignments/*/similarity", "ROLE_TEACHER|ROLE_ADMIN");
+        policy.put("/api/assignments/*/similarity/**", "ROLE_TEACHER|ROLE_ADMIN");
         policy.put("/api/gist-connection", "authenticated");
         policy.put("/api/ai-connections", "authenticated");
         policy.put("/api/ai-connections/**", "authenticated");

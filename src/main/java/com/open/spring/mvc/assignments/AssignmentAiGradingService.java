@@ -117,22 +117,34 @@ public class AssignmentAiGradingService {
         }
     }
 
-    private GradeResult gradeSubmission(AssignmentSubmission submission, boolean overnight) throws Exception {
+    /**
+     * The submission's text as grading reads it: a code submission's Gist holds only the runners the
+     * student selected, and text answers come with it. Empty when there is nothing readable. Reads
+     * GitHub and stored files, so it is slow; callers never log the text.
+     */
+    public java.util.Optional<String> readSubmissionText(AssignmentSubmission submission) throws Exception {
+        SubmissionText text = resolveText(submission);
+        return text.notGradeableReason != null || text.text == null || text.text.isBlank()
+                ? java.util.Optional.empty() : java.util.Optional.of(text.text);
+    }
+
+    private SubmissionText resolveText(AssignmentSubmission submission) throws Exception {
         Map<String, Object> content = submission.getContent();
         String contentType = content == null ? null : String.valueOf(content.getOrDefault("type", "")).trim();
-
-        SubmissionText submissionText;
         if ("github_issue".equalsIgnoreCase(contentType) || "link".equalsIgnoreCase(contentType)) {
-            submissionText = fetchGithubLinkText(content);
+            return fetchGithubLinkText(content);
         } else if ("code".equalsIgnoreCase(contentType)) {
-            submissionText = fetchGistText(content);
+            return fetchGistText(content);
         } else if ("file".equalsIgnoreCase(contentType)) {
-            submissionText = fetchNotebookText(content, storageFolder(submission.getSubmitter()));
+            return fetchNotebookText(content, storageFolder(submission.getSubmitter()));
         } else if (content != null) {
-            submissionText = fetchInlineText(content);
-        } else {
-            submissionText = SubmissionText.notGradeable("The submission has no content to grade.");
+            return fetchInlineText(content);
         }
+        return SubmissionText.notGradeable("The submission has no content to grade.");
+    }
+
+    private GradeResult gradeSubmission(AssignmentSubmission submission, boolean overnight) throws Exception {
+        SubmissionText submissionText = resolveText(submission);
 
         if (submissionText.notGradeableReason != null) {
             logger.info("AI grading skipped submission={} reason=content_not_gradeable", submission.getId());

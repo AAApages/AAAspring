@@ -60,7 +60,7 @@ public class AiGradingRouter {
     public String generate(String prompt, Submitter submitter, int hackCount) {
         Set<String> attempted = new HashSet<>();
         if (submitter instanceof Person person && person.getId() != null) {
-            for (AiProvider provider : AiProvider.values()) {
+            for (AiProvider provider : AiProvider.GRADING) {
                 if (!client.isConfigured(provider)) {
                     logger.info("AI provider skipped submission={} source=personal provider={} reason=model_unconfigured",
                         MDC.get("aiSubmissionId"), provider);

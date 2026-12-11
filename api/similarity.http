@@ -1,0 +1,45 @@
+### Similarity Scan API Tests
+
+Runs a teacher's similarity scan of one assignment with the VS Code REST Client. See
+docs/similarity-scan.md. Select the `local` or `deployed` environment; `baseUrl`, `adminUid`
+and `adminPassword` are the variables `toolchain.http` uses. Also set `ocsKey` (your OCS
+Intelligence key, from the OCS AI card on Profile), `assignmentId` (an assignment with at least
+two submissions) and `pagesOrigin` (an origin in the CORS list, such as http://127.0.0.1:4500)
+in the Git-ignored `.vscode/settings.json`. Never commit the key.
+
+### 1. Sign in as a teacher
+
+POST {{baseUrl}}/authenticate
+Content-Type: application/json
+
+{
+  "uid": "{{adminUid}}",
+  "password": "{{adminPassword}}"
+}
+
+### 2. Connect the teacher's OCS Intelligence key (checked with GET /v1/models first)
+
+PUT {{baseUrl}}/api/ai-connections/ocs
+Content-Type: application/json
+Origin: {{pagesOrigin}}
+X-Origin: client
+
+{
+  "key": "{{ocsKey}}"
+}
+
+### 3. Start a scan: 202 {"scanId", "status": "RUNNING"}; 409 SCAN_RUNNING or AI_KEY_REQUIRED
+
+# @name scan
+POST {{baseUrl}}/api/assignments/{{assignmentId}}/similarity/scan
+Origin: {{pagesOrigin}}
+X-Origin: client
+
+### 4. Read the latest scan; repeat until status is DONE or FAILED
+
+# @name latest
+GET {{baseUrl}}/api/assignments/{{assignmentId}}/similarity
+
+### 5. Compare the first flagged pair (needs at least one flag)
+
+GET {{baseUrl}}/api/assignments/{{assignmentId}}/similarity/pairs/{{latest.response.body.$.flags[0].flagId}}

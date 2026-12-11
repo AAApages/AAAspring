@@ -8,6 +8,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,22 +18,44 @@ import org.springframework.stereotype.Service;
 @Service
 public class AiProviderClient {
     private static final Duration TIMEOUT = Duration.ofSeconds(15);
+    // OCS Intelligence runs on the school's own GPUs and queues requests per model, so a reply takes longer.
+    private static final Duration OCS_TIMEOUT = Duration.ofSeconds(120);
+    static final String OCS_DEFAULT_URL = "https://ai.opencodingsociety.com/v1";
+    static final String OCS_DEFAULT_MODEL = "qwen3.8:27b";
+    static final int OCS_MIN_OUTPUT_TOKENS = 2048;
+    // Qwen models can think aloud before answering; only the answer after the block is kept.
+    private static final Pattern THINK_BLOCK = Pattern.compile("(?is)<think>.*?</think>");
+
+    /** Where an OpenAI-compatible provider lists its models and takes chat requests, and the model to ask. */
+    record ChatEndpoint(String modelsUrl, String chatUrl, String model) {
+        static ChatEndpoint fromBase(String baseUrl, String model) {
+            String base = baseUrl == null ? "" : baseUrl.replaceAll("/+$", "");
+            return new ChatEndpoint(base + "/models", base + "/chat/completions", model);
+        }
+    }
+
     private final ObjectMapper mapper;
     private final HttpClient http;
     private final String geminiUrl;
-    private final String groqModel;
     private final String geminiModelsUrl;
-    private final String groqModelsUrl;
-    private final String groqChatUrl;
+    private final ChatEndpoint groq;
+    private final ChatEndpoint ocs;
 
+    /** Gemini and Groq only, with OCS Intelligence at its defaults (used by configuration tests). */
+    public AiProviderClient(ObjectMapper mapper, String geminiUrl, String groqModel, String groqChatUrl) {
+        this(mapper, geminiUrl, groqModel, groqChatUrl, OCS_DEFAULT_URL, OCS_DEFAULT_MODEL);
+    }
     @Autowired
     public AiProviderClient(ObjectMapper mapper,
             @Value("${gemini.api.url:https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent}") String geminiUrl,
             @Value("${groq.grading-model:${GROQ_GRADING_MODEL:llama-3.1-8b-instant}}") String groqModel,
-            @Value("${groq.api.url:${GROQ_SERVER:https://api.groq.com/openai/v1/chat/completions}}") String groqChatUrl) {
+            @Value("${groq.api.url:${GROQ_SERVER:https://api.groq.com/openai/v1/chat/completions}}") String groqChatUrl,
+            @Value("${ocs.api.url:" + OCS_DEFAULT_URL + "}") String ocsBaseUrl,
+            @Value("${ocs.api.model:" + OCS_DEFAULT_MODEL + "}") String ocsModel) {
         this(mapper, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(), geminiUrl,
-            groqModel, "https://generativelanguage.googleapis.com/v1beta/models",
-            URI.create(groqChatUrl).resolve("../models").toString(), groqChatUrl);
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            new ChatEndpoint(URI.create(groqChatUrl).resolve("../models").toString(), groqChatUrl, groqModel),
+            ChatEndpoint.fromBase(ocsBaseUrl, ocsModel));
     }
     AiProviderClient(ObjectMapper mapper, HttpClient http, String geminiUrl, String groqModel,
             String geminiModelsUrl, String groqBaseUrl) {
@@ -41,19 +64,28 @@ public class AiProviderClient {
     }
     AiProviderClient(ObjectMapper mapper, HttpClient http, String geminiUrl, String groqModel,
             String geminiModelsUrl, String groqModelsUrl, String groqChatUrl) {
+        this(mapper, http, geminiUrl, geminiModelsUrl, new ChatEndpoint(groqModelsUrl, groqChatUrl, groqModel),
+            ChatEndpoint.fromBase(OCS_DEFAULT_URL, OCS_DEFAULT_MODEL));
+    }
+    AiProviderClient(ObjectMapper mapper, HttpClient http, String geminiUrl, String geminiModelsUrl,
+            ChatEndpoint groq, ChatEndpoint ocs) {
         this.mapper = mapper; this.http = http; this.geminiUrl = geminiUrl;
-        this.groqModel = groqModel; this.geminiModelsUrl = geminiModelsUrl;
-        this.groqModelsUrl = groqModelsUrl; this.groqChatUrl = groqChatUrl;
+        this.geminiModelsUrl = geminiModelsUrl; this.groq = groq; this.ocs = ocs;
     }
     public boolean isConfigured(AiProvider provider) {
-        return provider == AiProvider.gemini ? geminiUrl != null && !geminiUrl.isBlank()
-            : groqModel != null && !groqModel.isBlank();
+        if (provider == AiProvider.gemini) return geminiUrl != null && !geminiUrl.isBlank();
+        ChatEndpoint endpoint = endpoint(provider);
+        return endpoint.model() != null && !endpoint.model().isBlank()
+            && (provider != AiProvider.ocs || endpoint.chatUrl().startsWith("http"));
+    }
+    private ChatEndpoint endpoint(AiProvider provider) {
+        return provider == AiProvider.ocs ? ocs : groq;
     }
     public void validate(AiProvider provider, String key) {
         if (!isConfigured(provider)) throw new AiConnectionException(503, "AI_MODEL_UNCONFIGURED",
             "This provider's grading model is not configured. Contact support.");
         try {
-            String url = provider == AiProvider.gemini ? geminiModelsUrl : groqModelsUrl;
+            String url = provider == AiProvider.gemini ? geminiModelsUrl : endpoint(provider).modelsUrl();
             JsonNode body = send(provider, key, url, null);
             if (!body.path(provider == AiProvider.gemini ? "models" : "data").isArray()) {
                 throw new AiProviderFailure(false, "Provider returned an invalid key-validation response.");
@@ -79,11 +111,16 @@ public class AiProviderClient {
         Map<String, Object> body = provider == AiProvider.gemini
             ? Map.of("contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))),
                 "generationConfig", Map.of("responseMimeType", "application/json", "temperature", 0.2))
-            : Map.of("model", groqModel, "messages", messages,
+            : provider == AiProvider.ocs
+            // llama.cpp reads the older max_tokens name; thinking models need room before the JSON.
+            ? Map.of("model", ocs.model(), "messages", messages,
+                "response_format", Map.of("type", "json_object"), "temperature", 0.2,
+                "max_tokens", Math.max(OCS_MIN_OUTPUT_TOKENS, budget.maxCompletionTokens()))
+            : Map.of("model", groq.model(), "messages", messages,
                 "response_format", Map.of("type", "json_object"), "temperature", 0.2,
                 "max_completion_tokens", budget.maxCompletionTokens());
         JsonNode response = send(provider, key,
-            provider == AiProvider.gemini ? geminiUrl : groqChatUrl, body);
+            provider == AiProvider.gemini ? geminiUrl : endpoint(provider).chatUrl(), body);
         if (provider == AiProvider.gemini) {
             JsonNode candidate = response.path("candidates").path(0);
             String reason = candidate.path("finishReason").asText();
@@ -104,14 +141,16 @@ public class AiProviderClient {
             throw new AiProviderFailure(false, "AI grading was declined by the provider's safety policy.");
         }
         if ("length".equals(choice.path("finish_reason").asText()))
-            throw new AiProviderFailure(true, "Groq grading output reached its token limit; incomplete result discarded.");
-        String text = choice.path("message").path("content").asText("");
+            throw new AiProviderFailure(true, (provider == AiProvider.ocs ? "OCS Intelligence" : "Groq")
+                + " output reached its token limit; incomplete result discarded.");
+        String text = THINK_BLOCK.matcher(choice.path("message").path("content").asText("")).replaceAll("").trim();
         if (text.isBlank()) throw invalidOutput();
         return text;
     }
     private JsonNode send(AiProvider provider, String key, String url, Map<String, Object> body) {
         try {
-            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url)).timeout(TIMEOUT)
+            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url))
+                .timeout(provider == AiProvider.ocs ? OCS_TIMEOUT : TIMEOUT)
                 .header("Accept", "application/json")
                 .header(provider == AiProvider.gemini ? "x-goog-api-key" : "Authorization",
                     provider == AiProvider.gemini ? key : "Bearer " + key);

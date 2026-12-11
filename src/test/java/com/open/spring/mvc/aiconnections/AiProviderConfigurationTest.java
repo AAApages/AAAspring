@@ -20,6 +20,10 @@ class AiProviderConfigurationTest {
         return environment;
     }
 
+    private static AiProviderClient.ChatEndpoint groq(AiProviderClient client) {
+        return (AiProviderClient.ChatEndpoint) ReflectionTestUtils.getField(client, "groq");
+    }
+
     private AiProviderClient client(MockEnvironment environment) {
         return new AiProviderClient(new ObjectMapper(),
             environment.getRequiredProperty("gemini.api.url"),
@@ -65,11 +69,11 @@ class AiProviderConfigurationTest {
             cipher.decrypt(1, AiProvider.groq, cipher.encrypt(1, AiProvider.groq, "fake-personal-key")));
         var client = client(environment);
         assertTrue(client.isConfigured(AiProvider.groq));
-        assertEquals("test-model", ReflectionTestUtils.getField(client, "groqModel"));
+        assertEquals("test-model", groq(client).model());
         assertEquals("https://example.test/custom/v1/chat/completions",
-            ReflectionTestUtils.getField(client, "groqChatUrl"));
+            groq(client).chatUrl());
         assertEquals("https://example.test/custom/v1/models",
-            ReflectionTestUtils.getField(client, "groqModelsUrl"));
+            groq(client).modelsUrl());
     }
 
     @Test void directSpringPropertyOverridesRemainSupported() throws IOException {
@@ -82,6 +86,6 @@ class AiProviderConfigurationTest {
         assertEquals("direct-model", environment.getProperty("groq.grading-model"));
         assertEquals("fake-direct-key", environment.getProperty("groq.api.key"));
         assertEquals("https://example.test/v1/chat/completions",
-            ReflectionTestUtils.getField(client(environment), "groqChatUrl"));
+            groq(client(environment)).chatUrl());
     }
 }
