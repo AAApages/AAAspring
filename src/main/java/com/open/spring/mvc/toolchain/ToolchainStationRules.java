@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
@@ -39,7 +40,34 @@ public class ToolchainStationRules {
      */
     public record CheckResult(String id, String label, boolean passed, String detail, String reason) {}
 
-    private record Rule(String id, String label, Predicate<String> passes, String fix) {}
+    /**
+     * One check: passes decides it from the agent's output, fix is the general advice, and
+     * wrongAnswer explains an output that ran fine (exit code 0) but did not pass.
+     */
+    private record Rule(String id, String label, Predicate<String> passes, String fix, Function<String, String> wrongAnswer) {
+        Rule(String id, String label, Predicate<String> passes, String fix) {
+            this(id, label, passes, fix, ToolchainStationRules::unexpectedAnswer);
+        }
+
+        /** Why this rule failed for this evidence, in one line for the game. */
+        String reason(Integer exitCode, String output) {
+            String line = firstLine(output);
+            if (exitCode == null) {
+                return "The agent did not say how the command ended.";
+            }
+            if (exitCode == TIMED_OUT) {
+                return "The command took too long, so the agent stopped it.";
+            }
+            if (exitCode == NOT_FOUND && line.startsWith(NOT_FOUND_PREFIX)) {
+                return "Your computer could not find the command " + line.substring(NOT_FOUND_PREFIX.length())
+                    + ". It is not installed, or a new terminal cannot find it yet.";
+            }
+            if (line.isEmpty()) {
+                return "The command found nothing, so this is not set up yet.";
+            }
+            return exitCode == 0 ? wrongAnswer.apply(line) : line; // a failed command explains itself
+        }
+    }
 
     /** Stations whose checks the boss station runs again: the pages clone and every required tool. */
     private static final List<String> FINAL_CHECK_STATIONS =
@@ -75,7 +103,11 @@ public class ToolchainStationRules {
             // The agent sends how many seconds ago apt last refreshed its package lists.
             new Rule("apt-lists-refreshed", "Package lists updated (sudo apt update)",
                 output -> isWholeNumberAtMost(output, maxAgeSeconds),
-                "Run: sudo apt update"),
+                "Run: sudo apt update",
+                output -> output.matches("\\d{1,18}")
+                    ? "The last apt update was " + describeAge(Long.parseLong(output)) + " ago; it must be within "
+                        + describeAge(maxAgeSeconds) + "."
+                    : unexpectedAnswer(output)),
             // The agent sends apt-get -s upgrade's summary line; "0 upgraded" means nothing is waiting.
             rule("apt-upgrades", "Updates installed (sudo apt upgrade)", "^0 upgraded,",
                 "Run: sudo apt upgrade -y"));
@@ -135,6 +167,22 @@ public class ToolchainStationRules {
         return Long.parseLong(output) <= limit;
     }
 
+    /** A number of seconds as whole days, hours or minutes. */
+    private static String describeAge(long seconds) {
+        Duration age = Duration.ofSeconds(seconds);
+        if (age.toDays() > 0) return plural(age.toDays(), "day");
+        if (age.toHours() > 0) return plural(age.toHours(), "hour");
+        return plural(Math.max(1, age.toMinutes()), "minute");
+    }
+
+    private static String plural(long count, String unit) {
+        return count + " " + unit + (count == 1 ? "" : "s");
+    }
+
+    private static String unexpectedAnswer(String line) {
+        return "Found \"" + line + "\", which is not what this check needs.";
+    }
+
     private static Rule rule(String id, String label, String regex, String fix) {
         Pattern pattern = Pattern.compile(regex, Pattern.CASE_INSENSITIVE | Pattern.MULTILINE);
         return new Rule(id, label, output -> pattern.matcher(output).find(), fix);
@@ -181,28 +229,9 @@ public class ToolchainStationRules {
             String output = item.output() == null ? "" : item.output().strip();
             boolean passed = Integer.valueOf(0).equals(item.exitCode()) && rule.passes().test(output);
             results.add(new CheckResult(rule.id(), rule.label(), passed,
-                passed ? "" : rule.fix(), passed ? "" : reason(item.exitCode(), output)));
+                passed ? "" : rule.fix(), passed ? "" : rule.reason(item.exitCode(), output)));
         }
         return results;
-    }
-
-    /** What went wrong, in one line: the command is missing, hung, failed, or answered with the wrong thing. */
-    private static String reason(Integer exitCode, String output) {
-        String line = firstLine(output);
-        if (exitCode == null) {
-            return "The agent did not say how the command ended.";
-        }
-        if (exitCode == TIMED_OUT) {
-            return "The command took too long, so the agent stopped it.";
-        }
-        if (exitCode == NOT_FOUND && line.startsWith(NOT_FOUND_PREFIX)) {
-            return "Your computer could not find the command " + line.substring(NOT_FOUND_PREFIX.length())
-                + ". It is not installed, or a new terminal cannot find it yet.";
-        }
-        if (line.isEmpty()) {
-            return "The command found nothing, so this is not set up yet.";
-        }
-        return exitCode == 0 ? "Found \"" + line + "\", which is not what this check needs." : line;
     }
 
     /** The first line with text, without terminal colors or a token inside a URL, cut to fit the game. */

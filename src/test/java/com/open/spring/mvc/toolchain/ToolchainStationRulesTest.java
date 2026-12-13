@@ -173,6 +173,15 @@ class ToolchainStationRulesTest {
     }
 
     @Test
+    void anOldAptUpdateSaysHowOldInsteadOfShowingSeconds() {
+        String reason = reason("terminal-town-gate", "apt-lists-refreshed", 0, String.valueOf(3 * 24 * 3600 + 5));
+        assertTrue(reason.startsWith("The last apt update was 3 days ago; it must be within "), reason);
+        assertFalse(reason.contains("259205"), reason);
+        assertTrue(reason("terminal-town-gate", "apt-lists-refreshed", 1,
+                "apt has not refreshed its package lists on this computer. Run: sudo apt update").startsWith("apt has not"));
+    }
+
+    @Test
     void reasonsNeverRepeatATokenInAUrl() {
         String reason = reason("github-gateway-arch", "remote-branch", 128,
                 "fatal: unable to access 'https://ada:ghp_secret@github.com/ada/pages.git/'");
@@ -181,7 +190,7 @@ class ToolchainStationRulesTest {
     }
 
     private CheckResult result(String stationId, String checkId, int exitCode, String output) {
-        return stations.evaluate(stationId, List.of(new Evidence(checkId, exitCode, output))).stream()
+        return stations.evaluate(stationId, "linux", List.of(new Evidence(checkId, exitCode, output))).stream()
                 .filter(check -> check.id().equals(checkId)).findFirst().orElseThrow();
     }
 
