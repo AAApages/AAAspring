@@ -53,13 +53,13 @@ public class SimilarityScanEntity {
     // Latest submissions with no readable text (an unreadable Gist, an unsupported file).
     private Integer submissionsUnreadable = 0;
 
-    // Pairs past the prefilter that were sent to OCS Intelligence.
+    // Pairs past the prefilter that were sent to the AI.
     private Integer pairsSentToAi = 0;
 
     // Pairs whose reply could not be read or whose request failed; they have no verdict.
     private Integer pairsSkipped = 0;
 
-    // Why a FAILED scan stopped, such as AI_KEY_REQUIRED or AI_KEY_REJECTED.
+    // Why a FAILED scan stopped: AI_UNAVAILABLE, INTERRUPTED or SCAN_ERROR.
     @Column(length = 40)
     private String errorCode;
 }

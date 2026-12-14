@@ -65,11 +65,11 @@ public class SimilarityScanApiRestController {
         this.guard = guard;
     }
 
-    /** Starts a scan with the caller's OCS Intelligence key; it runs in the background. */
+    /** Starts a scan; it runs in the background and asks the AI through the grading path. */
     @PostMapping("/scan")
     public ResponseEntity<?> start(@PathVariable long assignmentId, @AuthenticationPrincipal UserDetails userDetails,
             HttpServletRequest request) {
-        // A scan spends the teacher's AI key, so only an OCS page may start one.
+        // A scan spends AI requests (possibly the teacher's own keys), so only an OCS page may start one.
         guard.validate(request);
         return GradingResponse.signedIn(personRepo, userDetails, teacher -> {
             SimilarityScanService.ScanResult result = service.start(assignmentId, teacher);
@@ -115,7 +115,7 @@ public class SimilarityScanApiRestController {
         return switch (outcome) {
             case SCAN_FOUND, PAIR_FOUND -> HttpStatus.OK;
             case SCAN_STARTED -> HttpStatus.ACCEPTED;
-            case SCAN_RUNNING, AI_KEY_REQUIRED -> HttpStatus.CONFLICT;
+            case SCAN_RUNNING -> HttpStatus.CONFLICT;
             case NOT_PERMITTED -> HttpStatus.FORBIDDEN;
             case ASSIGNMENT_NOT_FOUND, NO_SCAN, FLAG_NOT_FOUND -> HttpStatus.NOT_FOUND;
         };
@@ -124,7 +124,6 @@ public class SimilarityScanApiRestController {
     static String messageOf(SimilarityScanService.Outcome outcome) {
         return switch (outcome) {
             case SCAN_RUNNING -> "A similarity scan of this assignment is already running.";
-            case AI_KEY_REQUIRED -> "Connect an OCS Intelligence key on your Profile to run a similarity scan.";
             case NOT_PERMITTED -> "Only teachers and admins can run similarity scans.";
             case ASSIGNMENT_NOT_FOUND -> "Assignment not found.";
             case NO_SCAN -> "This assignment has not been scanned yet.";

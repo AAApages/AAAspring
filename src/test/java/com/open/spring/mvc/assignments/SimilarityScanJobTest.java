@@ -9,7 +9,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.isNull;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -23,12 +25,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import com.open.spring.mvc.aiconnections.AiConnectionService;
-import com.open.spring.mvc.aiconnections.AiProvider;
 import com.open.spring.mvc.aiconnections.AiProviderFailure;
 import com.open.spring.mvc.groups.Groups;
 import com.open.spring.mvc.groups.Submitter;
 import com.open.spring.mvc.person.Person;
+import com.open.spring.mvc.person.PersonJpaRepository;
 
 /** One scan from start to finish, with repositories, the text reader and the AI mocked. */
 class SimilarityScanJobTest {
@@ -40,7 +41,8 @@ class SimilarityScanJobTest {
     private final SimilarityFlagJpaRepository flags = mock(SimilarityFlagJpaRepository.class);
     private final AssignmentSubmissionJPA submissions = mock(AssignmentSubmissionJPA.class);
     private final AssignmentAiGradingService reader = mock(AssignmentAiGradingService.class);
-    private final AiConnectionService connections = mock(AiConnectionService.class);
+    private final PersonJpaRepository people = mock(PersonJpaRepository.class);
+    private final Person teacher = student(3L, "teacher");
     private final SimilarityAiJudge judge = mock(SimilarityAiJudge.class);
     private final List<SimilarityFlagEntity> saved = new ArrayList<>();
     private final Assignment assignment = assignment(7L, "frq-1");
@@ -61,8 +63,8 @@ class SimilarityScanJobTest {
             saved.add(invocation.getArgument(0));
             return invocation.getArgument(0);
         });
-        when(connections.credential(3L, AiProvider.ocs)).thenReturn(Optional.of("teacher-key"));
-        job = new SimilarityScanJob(scans, flags, submissions, reader, connections, judge, 0.3, 40);
+        when(people.findById(3L)).thenReturn(Optional.of(teacher));
+        job = new SimilarityScanJob(scans, flags, submissions, reader, people, judge, 0.3, 40);
     }
 
     private AssignmentSubmission submission(long id, Submitter submitter, int revision, String text) throws Exception {
@@ -99,7 +101,7 @@ class SimilarityScanJobTest {
         AssignmentSubmission second = submission(101L, team, 2, COPIED);
         AssignmentSubmission solo = submission(102L, student(6L, "ada"), 1, COPIED);
         when(submissions.findByAssignmentId(7L)).thenReturn(List.of(first, second, solo));
-        when(judge.judge(eq("teacher-key"), anyString(), anyString()))
+        when(judge.judge(eq(teacher), anyString(), anyString()))
                 .thenReturn(Optional.of(new SimilarityAiJudge.Verdict(true, 91, "Identical.")));
 
         job.run(30L);
@@ -133,7 +135,7 @@ class SimilarityScanJobTest {
                 submission(102L, student(8L, "lin"), 1, ORIGINAL),
                 submission(103L, student(9L, "sam"), 1, ""));
         when(submissions.findByAssignmentId(7L)).thenReturn(all);
-        when(judge.judge(eq("teacher-key"), anyString(), anyString()))
+        when(judge.judge(eq(teacher), anyString(), anyString()))
                 .thenReturn(Optional.of(new SimilarityAiJudge.Verdict(false, 20, "Starter code only.")));
 
         job.run(30L);
@@ -152,7 +154,7 @@ class SimilarityScanJobTest {
                 submission(101L, student(6L, "ada"), 1, COPIED),
                 submission(102L, student(8L, "lin"), 1, COPIED));
         when(submissions.findByAssignmentId(7L)).thenReturn(all);
-        when(judge.judge(eq("teacher-key"), anyString(), anyString()))
+        when(judge.judge(eq(teacher), anyString(), anyString()))
                 .thenReturn(Optional.empty())
                 .thenReturn(Optional.of(new SimilarityAiJudge.Verdict(true, 80, "Same.")))
                 .thenReturn(Optional.empty());
@@ -167,37 +169,34 @@ class SimilarityScanJobTest {
     }
 
     @Test
-    void aRefusedKeyStopsTheScan() throws Exception {
+    void noAnsweringAiRouteStopsTheScanAtTheFirstPair() throws Exception {
+        // The router has already tried the house model and every key, so later pairs would fail too.
         List<AssignmentSubmission> all = List.of(
                 submission(100L, student(5L, "hop"), 1, COPIED),
-                submission(101L, student(6L, "ada"), 1, COPIED));
+                submission(101L, student(6L, "ada"), 1, COPIED),
+                submission(102L, student(8L, "lin"), 1, COPIED));
         when(submissions.findByAssignmentId(7L)).thenReturn(all);
-        when(judge.judge(any(), any(), any())).thenThrow(new AiProviderFailure(true, "refused", 401));
-        job.run(30L);
-        assertEquals(SimilarityScanEntity.Status.FAILED, scan.getStatus());
-        assertEquals("AI_KEY_REJECTED", scan.getErrorCode());
-    }
-
-    @Test
-    void anAiThatNeverAnswersFailsTheScan() throws Exception {
-        List<AssignmentSubmission> all = List.of(
-                submission(100L, student(5L, "hop"), 1, COPIED),
-                submission(101L, student(6L, "ada"), 1, COPIED));
-        when(submissions.findByAssignmentId(7L)).thenReturn(all);
-        when(judge.judge(any(), any(), any())).thenThrow(new AiProviderFailure(true, "timeout"));
+        when(judge.judge(any(), any(), any())).thenThrow(new AiProviderFailure(true, "No configured AI credential"));
         job.run(30L);
         assertEquals(SimilarityScanEntity.Status.FAILED, scan.getStatus());
         assertEquals("AI_UNAVAILABLE", scan.getErrorCode());
+        assertEquals(3, scan.getPairsSentToAi());
         assertEquals(1, scan.getPairsSkipped());
+        verify(judge, times(1)).judge(any(), any(), any());
     }
 
     @Test
-    void aKeyRemovedBeforeTheScanRanFailsIt() {
-        when(connections.credential(3L, AiProvider.ocs)).thenReturn(Optional.empty());
+    void aDeletedTeacherStillScansWithTheSchoolsRoutes() throws Exception {
+        when(people.findById(3L)).thenReturn(Optional.empty());
+        List<AssignmentSubmission> all = List.of(
+                submission(100L, student(5L, "hop"), 1, COPIED),
+                submission(101L, student(6L, "ada"), 1, COPIED));
+        when(submissions.findByAssignmentId(7L)).thenReturn(all);
+        when(judge.judge(isNull(), anyString(), anyString()))
+                .thenReturn(Optional.of(new SimilarityAiJudge.Verdict(true, 75, "Same.")));
         job.run(30L);
-        assertEquals(SimilarityScanEntity.Status.FAILED, scan.getStatus());
-        assertEquals("AI_KEY_REQUIRED", scan.getErrorCode());
-        verify(submissions, never()).findByAssignmentId(any());
+        assertEquals(SimilarityScanEntity.Status.DONE, scan.getStatus());
+        assertEquals(1, saved.size());
     }
 
     @Test
