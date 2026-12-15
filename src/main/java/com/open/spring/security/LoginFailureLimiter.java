@@ -3,6 +3,8 @@ package com.open.spring.security;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -86,6 +88,31 @@ public class LoginFailureLimiter {
 
     public void recordSuccess(String uid, String ip) {
         failures.remove(key(uid, ip));
+    }
+
+    /**
+     * Every uid that is locked now, with the longest time left on any of its locks, longest first.
+     * The IPs stay here: staff need to know whose account is locked, not where the guesses came from.
+     */
+    public Map<String, Duration> locks() {
+        Instant now = clock.instant();
+        Map<String, Duration> locked = new HashMap<>();
+        failures.forEach((key, entry) -> {
+            if (entry.lockedUntil() == null || !now.isBefore(entry.lockedUntil())) return;
+            String uid = key.substring(0, key.lastIndexOf('|'));
+            locked.merge(uid, Duration.between(now, entry.lockedUntil()), (a, b) -> a.compareTo(b) >= 0 ? a : b);
+        });
+        Map<String, Duration> sorted = new LinkedHashMap<>();
+        locked.entrySet().stream()
+                .sorted(Map.Entry.<String, Duration>comparingByValue().reversed())
+                .forEach(entry -> sorted.put(entry.getKey(), entry.getValue()));
+        return sorted;
+    }
+
+    /** Ends every lock and failure count on uid, from any IP. True when there was something to clear. */
+    public boolean unlock(String uid) {
+        String prefix = uid.toLowerCase(Locale.ROOT) + "|";
+        return failures.keySet().removeIf(key -> key.startsWith(prefix));
     }
 
     private static String key(String uid, String ip) {
