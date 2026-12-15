@@ -1,6 +1,8 @@
 package com.open.spring.security;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -57,11 +59,16 @@ public class JwtApiController {
 			return new ResponseEntity<>("Authentication failed: INVALID_CREDENTIALS", HttpStatus.UNAUTHORIZED);
 		}
 		String ip = request.getRemoteAddr();
-		if (loginFailureLimiter.isBlocked(resolvedUid, ip)) {
-			// Refused before the password is checked, so further guesses learn nothing.
+		Duration locked = loginFailureLimiter.lockRemaining(resolvedUid, ip);
+		if (!locked.isZero()) {
+			// Refused before the password is checked, so further guesses learn nothing. The seconds
+			// left also go in the body, since a page on another origin cannot read Retry-After.
+			long seconds = (locked.toMillis() + 999) / 1000;
 			return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-					.header(HttpHeaders.RETRY_AFTER, String.valueOf(loginFailureLimiter.windowMinutes() * 60))
-					.body("Too many failed logins for this account. Try again later or reset your password.");
+					.header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds))
+					.body(Map.of(
+							"message", "Too many failed logins for this account. Try again later or reset your password.",
+							"retryAfterSeconds", seconds));
 		}
 		try {
 			authenticate(resolvedUid, authenticationRequest.getPassword());
