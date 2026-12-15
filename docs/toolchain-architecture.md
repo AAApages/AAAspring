@@ -34,6 +34,8 @@ After a failed check the agent keeps watching that one station: it re-runs only 
 
 Each failed `CheckResult` carries a `detail` (the general fix) and a `reason` (what was wrong in this student's evidence: command not found, timed out, the first line of the error, or the unexpected answer). Credentials inside URLs are removed by the agent and again by `ToolchainStationRules`.
 
+After pairing, the agent opens the student's own shell with a status bar under it. Its wording, station names and settings live in `src/main/resources/data/toolchain-terminal.json`, served by `ToolchainTerminalService`; edit that file, not the agent. It is display text only and never holds commands for the agent to run. `{station}`, `{passed}`, `{total}`, `{label}`, `{reason}`, `{folder}` and `{shell}` are filled in by the agent, and a message without an `icon` shows the spinner. Roles are the `$terminal-*` colors in the pages repository's SASS.
+
 Pairing codes and agent tokens are credentials: only their hashes are stored, and raw values must not be logged or shared. Their configured lifetimes are described below. The earlier macOS zsh shell helper is separate; it observes selected commands in an interactive shell but does not pair with the game or report station results.
 
 ### Pairing and station-check architecture
@@ -188,6 +190,7 @@ The package follows the Spring MVC and persistence pattern used by the rest of t
 | POST | `/api/cs-pathway/chat` | Ask the Station Helper (Gemini) a question | Signed-in account |
 | POST | `/api/toolchain/sessions` | Start an agent session and issue a pairing code | Signed-in account |
 | POST | `/api/toolchain/pair` | Exchange a one-time code for a scoped agent token | Pairing code |
+| GET | `/api/toolchain/terminal` | Text and settings of the agent's terminal, from `data/toolchain-terminal.json` | Public |
 | POST | `/api/toolchain/sessions/{sessionId}/check` | Tell the paired agent which station to check | Session owner |
 | GET | `/api/toolchain/sessions/{sessionId}/next` | Agent reads the current station request | Scoped agent token |
 | POST | `/api/toolchain/sessions/{sessionId}/results` | Agent submits check evidence | Scoped agent token |

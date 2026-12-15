@@ -245,6 +245,8 @@ public class SecurityConfig {
                         // ToolchainSessionService. Starting, polling and requesting checks (POST /sessions,
                         // GET /sessions/*, POST /sessions/*/check) stay under the default /api/** rule.
                         .requestMatchers(HttpMethod.POST, "/api/toolchain/pair").permitAll()
+                        // /terminal is the public text of the agent's terminal.
+                        .requestMatchers(HttpMethod.GET, "/api/toolchain/terminal").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/toolchain/sessions/*/next").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/toolchain/sessions/*/results").permitAll()
                         // ====================================================
@@ -316,6 +318,7 @@ public class SecurityConfig {
         policy.put("POST /api/cs-pathway/setup-report/review/**", "ROLE_ADMIN|ROLE_TEACHER");
         policy.put("POST /api/cs-pathway/setup-report/*", "permitAll");
         policy.put("POST /api/toolchain/pair", "permitAll");
+        policy.put("GET /api/toolchain/terminal", "permitAll");
         policy.put("GET /api/toolchain/sessions/*/next", "permitAll");
         policy.put("POST /api/toolchain/sessions/*/results", "permitAll");
         policy.put("DELETE /api/pausemenu/**", "ROLE_ADMIN");

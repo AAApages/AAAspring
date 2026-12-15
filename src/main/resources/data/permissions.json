@@ -32,6 +32,7 @@
     "POST /api/toolchain/pair",
     "GET /api/toolchain/sessions/{sessionId}/next",
     "POST /api/toolchain/sessions/{sessionId}/results",
+    "GET /api/toolchain/terminal",
     "GET /api/ui-builder/published",
     "GET /api/ui-builder/published/{slug}",
     "POST /authenticate",
