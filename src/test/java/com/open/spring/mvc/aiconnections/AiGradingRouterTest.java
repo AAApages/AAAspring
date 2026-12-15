@@ -176,6 +176,25 @@ class AiGradingRouterTest {
             assertEquals("cloud", both.generate("prompt", author));
             verify(houseClient, times(1)).generate(any());
         }
+        @Test void backgroundWorkAsksTheHouseFirstThenFallsBackLikeOvernightGrading() {
+            // Similarity scans use this entry: the house model, then the person's keys, then the school's.
+            var houseClient = mock(AiHouseModelClient.class);
+            when(houseClient.generate("prompt")).thenReturn(new AiHouseModelClient.Reply("qwen", "house"));
+            var background = new AiGradingRouter(connections, client, houseClient, "system-gemini", "system-groq");
+            assertEquals("house", background.generateInBackground("prompt", author));
+            verifyNoInteractions(client);
+
+            when(houseClient.generate("prompt")).thenThrow(new AiProviderFailure(true, "down"));
+            when(client.generate(AiProvider.gemini, "personal-gemini", "prompt", 0)).thenReturn("cloud");
+            assertEquals("cloud", background.generateInBackground("prompt", author));
+        }
+        @Test void presetsOfferOcsIntelligence() {
+            var preset = AiHouseSettingsRepository.Preset.parse("ocs_intelligence");
+            assertEquals(AiHouseSettingsRepository.Preset.OCS_INTELLIGENCE, preset);
+            assertEquals("https://ai.opencodingsociety.com/v1", preset.url());
+            settings.save(changes("OCS_INTELLIGENCE", preset.url(), "qwen3:32b", "", null, false), "toby");
+            assertEquals(AiHouseSettingsRepository.Preset.OCS_INTELLIGENCE, settings.current().preset());
+        }
         @Test void routerWithoutHouseClientUsesSystemGemini() {
             when(client.generate(AiProvider.gemini, "system-gemini", "prompt", 0)).thenReturn("cloud");
             assertEquals("cloud", router.generateOvernight("prompt"));

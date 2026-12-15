@@ -6,12 +6,13 @@ import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.open.spring.mvc.aiconnections.AiProvider;
-import com.open.spring.mvc.aiconnections.AiProviderClient;
+import com.open.spring.mvc.aiconnections.AiGradingRouter;
 import com.open.spring.mvc.aiconnections.AiProviderFailure;
+import com.open.spring.mvc.person.Person;
 
 /**
- * Asks OCS Intelligence whether two submissions were copied, with the teacher's own key. Only the
+ * Asks the AI whether two submissions were copied, through the same AiGradingRouter path as grading:
+ * the house model (OCS Intelligence) first, then the teacher's own keys, then the school's. Only the
  * two normalized texts are sent, never a name. A reply that isn't the expected JSON gives no
  * verdict rather than an error, so one bad answer doesn't stop a scan.
  */
@@ -26,21 +27,22 @@ class SimilarityAiJudge {
     static final int MAX_PROMPT_CHARS = 8000;
     static final int MAX_REASON_CHARS = 400;
 
-    private final AiProviderClient client;
+    private final AiGradingRouter router;
     private final ObjectMapper mapper;
 
-    SimilarityAiJudge(AiProviderClient client, ObjectMapper mapper) {
-        this.client = client;
+    SimilarityAiJudge(AiGradingRouter router, ObjectMapper mapper) {
+        this.router = router;
         this.mapper = mapper;
     }
 
     /**
      * The verdict, or empty when the reply could not be read.
      *
-     * @throws AiProviderFailure when the request itself fails (no answer, key refused)
+     * @param teacher whose personal keys the router may use after the house model
+     * @throws AiProviderFailure when no AI route answered
      */
-    Optional<Verdict> judge(String key, String textA, String textB) {
-        return parse(client.generate(AiProvider.ocs, key, prompt(textA, textB)));
+    Optional<Verdict> judge(Person teacher, String textA, String textB) {
+        return parse(router.generateInBackground(prompt(textA, textB), teacher));
     }
 
     static String prompt(String textA, String textB) {

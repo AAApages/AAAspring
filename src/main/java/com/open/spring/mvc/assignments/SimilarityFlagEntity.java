@@ -11,7 +11,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * One row of the similarity_flag table: a pair of submissions OCS Intelligence judged similar in a
+ * One row of the similarity_flag table: a pair of submissions the AI judged similar in a
  * scan. It keeps the names, revisions and compared text as they were at scan time, so the side by
  * side view shows what was judged even after a student hands in a new revision.
  */

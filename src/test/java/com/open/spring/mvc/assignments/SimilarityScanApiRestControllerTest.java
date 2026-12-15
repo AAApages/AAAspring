@@ -82,13 +82,6 @@ class SimilarityScanApiRestControllerTest {
         assertEquals("SCAN_RUNNING", body.code());
         assertEquals(30L, body.scanId());
 
-        when(service.start(7L, niko)).thenReturn(SimilarityScanService.ScanResult.refused(
-                SimilarityScanService.Outcome.AI_KEY_REQUIRED));
-        var noKey = controller.start(7L, login(niko), page);
-        assertEquals(409, noKey.getStatusCode().value());
-        assertEquals("AI_KEY_REQUIRED",
-                ((SimilarityScanApiRestController.ErrorView) noKey.getBody()).code());
-
         when(service.latest(7L, hop)).thenReturn(SimilarityScanService.ScanResult.refused(
                 SimilarityScanService.Outcome.NOT_PERMITTED));
         assertEquals(403, controller.latest(7L, login(hop)).getStatusCode().value());
