@@ -73,6 +73,36 @@ class AiGradingRouterTest {
         verify(client, times(1)).generate(AiProvider.gemini, "personal-gemini", "prompt", 0);
         verify(client, times(1)).generate(AiProvider.groq, "personal-groq", "prompt", 0);
     }
+    @Test void forPersonTriesOwnKeysThenHouseThenSchool() {
+        var houseClient = mock(AiHouseModelClient.class);
+        when(houseClient.generate("prompt")).thenThrow(new AiProviderFailure(true, "down"));
+        when(client.generate(any(), any(), eq("prompt"), eq(0))).thenThrow(new AiProviderFailure(true, "quota"));
+        doReturn("result").when(client).generate(AiProvider.groq, "system-groq", "prompt", 0);
+        var helper = new AiGradingRouter(connections, client, houseClient, "system-gemini", "system-groq");
+        assertEquals("result", helper.generateForPerson("prompt", author));
+        var order = inOrder(houseClient, client);
+        order.verify(client).generate(AiProvider.gemini, "personal-gemini", "prompt", 0);
+        order.verify(client).generate(AiProvider.groq, "personal-groq", "prompt", 0);
+        order.verify(houseClient).generate("prompt");
+        order.verify(client).generate(AiProvider.gemini, "system-gemini", "prompt", 0);
+        order.verify(client).generate(AiProvider.groq, "system-groq", "prompt", 0);
+    }
+    @Test void forPersonUsesTheHouseBeforeTheSchoolWhenThePersonHasNoKey() {
+        when(connections.credential(anyLong(), any())).thenReturn(Optional.empty());
+        var houseClient = mock(AiHouseModelClient.class);
+        when(houseClient.generate("prompt")).thenReturn(new AiHouseModelClient.Reply("qwen", "{\"hint\":\"h\"}"));
+        var helper = new AiGradingRouter(connections, client, houseClient, "system-gemini", "system-groq");
+        assertEquals("{\"hint\":\"h\"}", helper.generateForPerson("prompt", author));
+        verify(client, never()).generate(any(), any(), any(), anyInt());
+    }
+    @Test void forPersonStopsWhenTheHouseRefuses() {
+        when(connections.credential(anyLong(), any())).thenReturn(Optional.empty());
+        var houseClient = mock(AiHouseModelClient.class);
+        when(houseClient.generate("prompt")).thenThrow(new AiProviderFailure(false, "refused"));
+        var helper = new AiGradingRouter(connections, client, houseClient, "system-gemini", "system-groq");
+        assertFalse(assertThrows(AiProviderFailure.class, () -> helper.generateForPerson("prompt", author)).isOperational());
+        verify(client, never()).generate(any(), any(), any(), anyInt());
+    }
     @Test void noPersonalStorageStillAllowsExistingSystemGrading() {
         when(connections.credential(anyLong(), any())).thenReturn(Optional.empty());
         when(client.generate(AiProvider.gemini, "system-gemini", "prompt", 0)).thenReturn("result");
