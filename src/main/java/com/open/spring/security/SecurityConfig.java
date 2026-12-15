@@ -111,6 +111,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/scraper/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
                         // Personal connections and Gist creation require the caller's login.
                         .requestMatchers("/api/gist-connection", "/api/gist-connection/").authenticated()
+                        // Lesson Builder files use the caller's own GitHub connection.
+                        .requestMatchers("/api/lesson-files", "/api/lesson-files/**").authenticated()
                         .requestMatchers("/api/ai-connections", "/api/ai-connections/**").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/grades/create-gist").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/grades/create-gist/").authenticated()
@@ -310,6 +312,7 @@ public class SecurityConfig {
         policy.put("/api/assignments/*/similarity", "ROLE_TEACHER|ROLE_ADMIN");
         policy.put("/api/assignments/*/similarity/**", "ROLE_TEACHER|ROLE_ADMIN");
         policy.put("/api/gist-connection", "authenticated");
+        policy.put("/api/lesson-files/**", "authenticated");
         policy.put("/api/ai-connections", "authenticated");
         policy.put("/api/ai-connections/**", "authenticated");
         policy.put("POST /api/submissions/**", "authenticated");
