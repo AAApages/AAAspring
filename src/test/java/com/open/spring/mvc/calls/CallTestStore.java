@@ -59,7 +59,10 @@ final class CallTestStore {
     final CallPresence presence = new CallPresence();
     final CallAttendanceJpaRepository attendance = mock(CallAttendanceJpaRepository.class);
     final ManualCallScheduler scheduler = new ManualCallScheduler();
-    final GaleneModerators galene;
+    final GaleneModerators galene; // null in a mesh store
+    /** A mesh store's relay (CallTestStore.mesh()), and every frame it sent: topic, then frame. */
+    final MeshRelay mesh;
+    final List<Map.Entry<String, Object>> meshFrames = new ArrayList<>();
     final SimpMessagingTemplate messaging = mock(SimpMessagingTemplate.class);
     final CallEvents events = new CallEvents(messaging);
     final CallRoomService service;
@@ -92,8 +95,19 @@ final class CallTestStore {
     }
 
     CallTestStore(GaleneModerators.Connector connector) {
+        this(connector, false);
+    }
+
+    /** A store whose calls the browsers carry themselves: the real MeshRelay, recording what it sends. */
+    static CallTestStore mesh() {
+        return new CallTestStore(null, true);
+    }
+
+    private CallTestStore(GaleneModerators.Connector connector, boolean meshCalls) {
         courses.setClassGroups(List.of("CSA", "CSP"));
         properties.setEnabled(true);
+        properties.setMedia(meshCalls ? CallsProperties.MESH : CallsProperties.GALENE);
+        properties.getMesh().setKey(GALENE_KEY); // so identityOf names people the same in both
         properties.setAllowedOrigins(List.of("https://pages.opencodingsociety.com", "http://localhost:4500"));
         properties.setPurposes(List.of("meeting", "standup"));
         properties.getGalene().setUrl(GALENE_URL);
@@ -156,25 +170,35 @@ final class CallTestStore {
                         .sorted(Comparator.comparing(CallAttendanceEntity::getJoinedAt))
                         .toList());
 
-        if (connector == null) {
+        CallMedia media;
+        if (meshCalls) {
+            galene = null;
+            mesh = new MeshRelay(properties, scheduler, scheduler.clock, this::connectionService,
+                    (topic, frame) -> meshFrames.add(Map.entry(topic, frame)));
+            media = mesh;
+        } else if (connector == null) {
+            mesh = null;
             galene = mock(GaleneModerators.class);
             when(galene.kick(anyString(), anyString(), anyString())).thenReturn(true);
             when(galene.kickConnection(anyString(), anyString(), anyString())).thenReturn(true);
             when(galene.publish(anyString(), any())).thenReturn(true);
+            media = galene;
         } else {
             // The registry reaches the connection service through a method: it is made just below.
+            mesh = null;
             galene = new GaleneModerators(properties, scheduler, scheduler.clock, this::connectionService, connector,
                     Duration.ofMillis(50));
+            media = galene;
         }
         service = new CallRoomService(rooms, groups, conversations, directMessages, courses, properties, policy);
-        supervisor = new CallSupervisor(presence, policy, galene, scheduler, scheduler.clock);
-        directory = new CallDirectory(presence, supervisor, galene, people, policy);
+        supervisor = new CallSupervisor(presence, policy, media, scheduler, scheduler.clock);
+        directory = new CallDirectory(presence, supervisor, media, people, policy);
         attendanceService = new CallAttendanceService(attendance, properties);
         records = new CallRecords(attendance, people, groups, groupChats, directMessages, pendingRecords::add);
-        connections = new CallConnectionService(rooms, presence, attendanceService, supervisor, directory, galene,
+        connections = new CallConnectionService(rooms, presence, attendanceService, supervisor, directory, media,
                 events, policy, properties, scheduler, records);
-        tokens = new CallTokenService(service, presence, supervisor, galene, properties, policy);
-        moderation = new CallModerationService(service, presence, supervisor, directory, galene, connections,
+        tokens = new CallTokenService(service, presence, supervisor, media, properties, policy);
+        moderation = new CallModerationService(service, presence, supervisor, directory, media, connections,
                 properties, policy);
         live = new CallLiveService(rooms, service, presence, groups, policy);
         when(rooms.findByState(any())).thenAnswer(call -> roomRows.values().stream()
@@ -184,6 +208,11 @@ final class CallTestStore {
 
     private GaleneEvents connectionService() {
         return connections;
+    }
+
+    /** The mesh routes over this store (a mesh store only), as Spring wires them. */
+    CallMeshRestController meshController(CallApiRestController calls) {
+        return new CallMeshRestController(calls, service, tokens, mesh);
     }
 
     /** The /api/calls controller over this store, as Spring wires it. */
