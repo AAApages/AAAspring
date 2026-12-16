@@ -18,13 +18,13 @@ public class CallModerationService {
     private final CallPresence presence;
     private final CallSupervisor supervisor;
     private final CallDirectory directory;
-    private final GaleneModerators moderators;
+    private final CallMedia moderators;
     private final CallConnectionService connections;
     private final CallsProperties properties;
     private final CallPolicySettings policy;
 
     public CallModerationService(CallRoomService rooms, CallPresence presence, CallSupervisor supervisor,
-            CallDirectory directory, GaleneModerators moderators, CallConnectionService connections,
+            CallDirectory directory, CallMedia moderators, CallConnectionService connections,
             CallsProperties properties, CallPolicySettings policy) {
         this.rooms = rooms;
         this.presence = presence;
@@ -118,7 +118,7 @@ public class CallModerationService {
             throw new CallException(HttpStatus.FORBIDDEN, "NOT_A_MODERATOR");
         }
         CallRoomEntity room = rooms.find(moderator, callId);
-        if (!properties.getGalene().isConfigured()) {
+        if (!properties.isMediaConfigured()) {
             throw new CallException(HttpStatus.SERVICE_UNAVAILABLE, "MEDIA_UNAVAILABLE");
         }
         return room;

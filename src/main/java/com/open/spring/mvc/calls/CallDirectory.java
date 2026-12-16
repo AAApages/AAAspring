@@ -25,12 +25,12 @@ public class CallDirectory {
 
     private final CallPresence presence;
     private final CallSupervisor supervisor;
-    private final GaleneModerators moderators;
+    private final CallMedia moderators;
     private final PersonJpaRepository people;
     private final CallPolicySettings policy;
     private final Map<String, Sends> sends = new ConcurrentHashMap<>();
 
-    public CallDirectory(CallPresence presence, CallSupervisor supervisor, GaleneModerators moderators,
+    public CallDirectory(CallPresence presence, CallSupervisor supervisor, CallMedia moderators,
             PersonJpaRepository people, CallPolicySettings policy) {
         this.presence = presence;
         this.supervisor = supervisor;

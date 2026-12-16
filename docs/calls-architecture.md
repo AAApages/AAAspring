@@ -4,19 +4,32 @@
 
 `mvc/calls` is the Spring side of video calls on OCS. A call happens in a **room**, and each group,
 DM conversation and course has exactly one room, made the first time someone opens it and reused for
-every call after. Spring stores the rooms, decides who may join, hands out short-lived passes for a
-[Galène](https://galene.org) server (MIT), which carries the video, and keeps the safety rules while
-a call goes on, through a connection of its own to each room in use. The media never goes through
-Spring. Setting up Galène is in [calls-deployment.md](calls-deployment.md).
+every call after. Spring stores the rooms, decides who may join, hands out short-lived passes, and
+keeps the safety rules while a call goes on. The media never goes through Spring.
 
-Calls are **off by default**. With `calls.enabled=false` every `/api/calls` route answers
-404 `{"reason":"calls_disabled"}`, even to a request that would otherwise be refused, no table is
-created, and nothing runs at night. Nothing changes on a server until someone turns calls on.
+`calls.media` picks what carries the video, behind one interface (`CallMedia`):
+
+- **`mesh`** (the default, `MeshRelay`): the browsers send their video straight to each other over
+  WebRTC, and Spring passes the messages they need to connect. No other server is needed; it suits
+  calls of up to `calls.mesh.max-people` (8). See "Mesh calls" below.
+- **`galene`** (`GaleneModerators`): a [Galène](https://galene.org) server (MIT) forwards the video,
+  and Spring keeps a connection of its own to each room in use. Setting it up is in
+  [calls-deployment.md](calls-deployment.md).
+
+Everything else (rooms, passes, the safety rules, attendance, the chat's record, moderation) is the
+same code for both. Most of this guide describes it with Galène's words (its "connections" and
+"kicks"); a mesh call has the same events, from MeshRelay instead.
+
+Calls are **on by default** (`calls.enabled=${CALLS_ENABLED:true}`). With `calls.enabled=false`
+every `/api/calls` route answers 404 `{"reason":"calls_disabled"}`, even to a request that would
+otherwise be refused, no table is created, and nothing runs at night.
 
 ## The parts
 
 | Class | Job |
 |---|---|
+| `CallMedia` | What carries the video, as the services see it: `ready`, `watch`, `kick`, `kickConnection`, `publish` (the room's people) and `end`. `calls.media` wires `MeshRelay` or `GaleneModerators`. |
+| `MeshRelay`, `CallMeshRestController` | Mesh calls: one-use passes, joins (through `CallConnectionService` like a Galène join), passing offers, answers and candidates between pages, what each page sends (muted, stream ids), heartbeats and leaving, all in memory; and the `/api/calls/{id}/mesh/*` routes. |
 | `CallApiRestController` | `/api/calls` routes. Checks the off switch, the page origin and the signed-in person, then asks a service. |
 | `CallRoomService` | Who may join a room, and the find-or-create of each context's room. |
 | `CallTokenService` | A pass: who may join, then the safety rules, then the pass. Also a room display's watch-only pass. |
@@ -60,7 +73,7 @@ connects to Galène. Errors are `{"reason": ...}`.
 |---|---|
 | `POST /api/calls` `{"contextType":"GROUP","contextKey":"12","purpose":"standup"}` | 200 `{"id","state","title","contextType","contextKey","purpose","participantCount","paused","chat"}`; 400 `UNKNOWN_CONTEXT_TYPE`, `UNKNOWN_PURPOSE` or `invalid_body`; 403 `NOT_A_MEMBER`; 404 `UNKNOWN_CONTEXT` (no such group or DM, or a course not in `courses.class-groups`) |
 | `GET /api/calls/{id}` | 200 the same fields; 403 `NOT_A_MEMBER`; 404 `CALL_NOT_FOUND` |
-| `POST /api/calls/{id}/token` | 200 `{"url","group","token","expiresIn":60,"canModerate"}`; 403 `WAITING_FOR_SUPERVISOR`, `WAITING_FOR_SECOND_ADULT`, `PAUSED`, `REMOVED` or `NOT_A_MEMBER`; 503 `MEDIA_UNAVAILABLE` while `calls.galene.*` isn't set or Galène doesn't answer |
+| `POST /api/calls/{id}/token` | 200 `{"url","group","token","expiresIn":60,"canModerate","media","iceServers"}` (for mesh, `url` is `"mesh"`, `group` the call's id, the token a one-use pass and `iceServers` the browser's STUN and TURN servers; 403 `ROOM_FULL` when the mesh call has `max-people` others in it); for Galène, `iceServers` is null; 403 `WAITING_FOR_SUPERVISOR`, `WAITING_FOR_SECOND_ADULT`, `PAUSED`, `REMOVED` or `NOT_A_MEMBER`; 503 `MEDIA_UNAVAILABLE` while `calls.galene.*` isn't set or Galène doesn't answer |
 | `POST /api/calls/{id}/participants/{identity}/pause`, `/resume`, `/remove` | 204; 403 `NOT_A_MODERATOR`; 404 `PARTICIPANT_NOT_FOUND` (pause someone not connected, resume someone nobody paused); 409 `WAITING_FOR_SUPERVISOR` (resume while the rules would keep them waiting; the pause is over anyway); 503 `MEDIA_UNAVAILABLE` |
 | `POST /api/calls/{id}/participants/{identity}/show`, `/hide` | 204; 403 `NOT_A_MODERATOR`; 404 `PARTICIPANT_NOT_FOUND` (show someone not connected); 503 `MEDIA_UNAVAILABLE`. `/hide` changes nothing unless that person's share is the one on the display |
 | `POST /api/calls/{id}/end` | 204; 403 `NOT_A_MODERATOR`; 503 `MEDIA_UNAVAILABLE` |
@@ -74,6 +87,7 @@ connects to Galène. Errors are `{"reason": ...}`.
   It is chosen when a room opens: opening an idle room again changes it, and a live call keeps the
   purpose it started with.
 - `title` is the group's or course's name, and `null` for a DM, whose page names it.
+- `media` is `mesh` or `galene` (`calls.media`): the page loads Galène's client only for `galene`.
 - `state` is `IDLE` or `LIVE`; `participantCount` counts people, not tabs. `paused` is true while a
   moderator holds the person asking; their page waits in the lobby and asks again.
 - `chat` is the chat that keeps the call's record, which the page shows beside the call:
@@ -186,6 +200,42 @@ there. Resuming while the rules would keep them waiting is 409, and their pause 
 A removal is kept before Spring sends the person out, so it holds even while Galène is down. Ending
 sends everyone out with `ENDED` and ends the call.
 
+## Mesh calls
+
+With `calls.media=mesh`, `MeshRelay` is the `CallMedia`. Each browser tab in a call (a "connection")
+sends its camera, microphone and screen to every other tab over WebRTC. Spring never sees the media;
+it only passes small JSON messages. All of it is in memory: a restart ends every mesh call (on boot
+`watchLiveRooms` reports each live room as empty, so it ends 10 seconds later), and pages offer Rejoin.
+
+| Route (`POST /api/calls/{id}/mesh/...`) | Does |
+|---|---|
+| `join {token}` | Uses up the pass (it must be this person's, for this room, and unexpired: else 403 `PASS_REJECTED`), checks the room isn't full (403 `ROOM_FULL`), and hands the join to `CallConnectionService.joined`, as a Galène join. If that sends the connection straight back out (removed, paused, waiting for a teacher), the answer is 403 with that reason and no other page hears of it. Otherwise 200 `{connection, identity, inbox, peers, people, heartbeatSeconds}`, and every other page gets `peer-joined`. |
+| `hello {connection}` | Sends `{"type":"hello"}` to the page's inbox, so the page knows its subscription works before it calls anyone. |
+| `signal {connection, to, signal}` | Passes `{description}` or `{candidate}` (at most 64 KB) to another page in the same call, as `{type:"signal", from, identity, signal}`. 400 `invalid_signal`, 404 `PEER_NOT_FOUND`. |
+| `state {connection, muted, camera, screen}` | Keeps and forwards whether the page is muted and the ids of its camera and screen streams (only those keys; ids must look like stream ids). |
+| `beat {connection}` | The page is still there. Spring checks every `heartbeat-seconds`; a page silent for three of them is sent out with `REJOIN` and has left. |
+| `leave {connection}` | The page left (Leave, or `keepalive` as the tab closes). |
+
+Every route checks the same things as `/api/calls` and then that the connection is the signed-in
+person's own (404 `NOT_IN_CALL` otherwise), so nobody can speak for someone else's page.
+
+Pages hear Spring on the chat socket (`/ws-chat`), each on its own inbox, `/topic/call-mesh/<inbox>`:
+`people` (the room's people, from `CallDirectory`), `peer-joined`, `peer-left`, `state`, `signal`,
+`hello` and `kicked` (`{reason}`: Spring's reason, as a Galène kick's message). An inbox is 24 random
+bytes Spring hands only to the page that joined, the socket refuses wildcard subscriptions and any
+client SEND to a topic (`DirectMessageTopicGuard`), so nobody else can read or fake what reaches it.
+
+A kick, a removal, the supervisor's send-out and the end of the call go through the same
+`CallMedia` calls as with Galène: MeshRelay tells the page why, tells the others it left, and reports
+the leave to `CallConnectionService` afterwards on the calls thread, as Galène reports leaves after
+the fact. A room display needs Galène, since browsers in a mesh only send to people: `/display`
+answers 503 `MEDIA_UNAVAILABLE` for mesh.
+
+Settings: `calls.mesh.ice-urls` (STUN by default; add a `turn:` url, with `turn-username` and
+`turn-credential`, for networks that block direct connections), `max-people` (8), `heartbeat-seconds`
+(10), and `key`, which people's identities are made with (empty picks a random one each boot, which
+is fine since a mesh call doesn't outlive Spring).
+
 ## A room display
 
 A room display is a screen in a classroom (a TV or projector) that shows a call's shared screens to
@@ -273,6 +323,11 @@ On SQLite, Hibernate reports a unique-key failure as `JpaSystemException`; on My
 ```bash
 ./mvnw test -Dtest='Call*Test,Galene*Test'
 ```
+
+- `CallMeshHttpTest`: mesh calls over the real services: the pass, joining and who hears it, passing
+  signals, what a page sends, leaving and going silent, a full call, and Spring sending pages out
+  (removed, the safety rules, a refused join, the end of the call, a restart). `CallTestStore.mesh()`
+  wires the real `MeshRelay` and records every frame it sends.
 
 - `CallRoomServiceTest`: who may join, and opening rooms (in-memory store, `CallTestStore`).
 - `CallApiHttpTest`, `CallModerationHttpTest`, `CallLiveHttpTest`: the routes, the off switch, the

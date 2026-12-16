@@ -32,8 +32,88 @@ public class CallsProperties {
     /** Days attendance rows are kept before the nightly clean-up deletes them. */
     private int attendanceDays = 30;
 
-    /** The Galène server that carries the video. */
+    /**
+     * What carries the video: "mesh" (the default) has the browsers send it straight to each other,
+     * with Spring passing their connection messages (MeshRelay), so it needs no other server;
+     * "galene" uses the Galène server below (GaleneModerators).
+     */
+    private String media = MESH;
+
+    /** The browsers' own calls, when media is mesh. */
+    private Mesh mesh = new Mesh();
+
+    /** The Galène server that carries the video, when media is galene. */
     private Galene galene = new Galene();
+
+    public static final String MESH = "mesh";
+    public static final String GALENE = "galene";
+
+    /** Whether the browsers carry the video themselves (MeshRelay) rather than Galène. */
+    public boolean isMesh() {
+        return !GALENE.equalsIgnoreCase(media == null ? "" : media.trim());
+    }
+
+    /** Whether the video has somewhere to go: always for mesh, and once Galène's url and key are set. */
+    public boolean isMediaConfigured() {
+        return isMesh() || galene.isConfigured();
+    }
+
+    /** The key people's identities (CallIdentity) are made with: the mesh key, or Galène's. */
+    public String identityKey() {
+        return isMesh() ? mesh.key() : galene.getKey();
+    }
+
+    @Data
+    public static class Mesh {
+
+        /**
+         * The key identities are made with. Empty picks a random one each time Spring starts, which
+         * is fine: a mesh call doesn't outlive Spring, since its connection messages go through it.
+         */
+        private String key = "";
+
+        /**
+         * The STUN and TURN servers browsers use to find a way to each other, as RTCPeerConnection's
+         * iceServers urls. Most networks need only STUN; a school network that blocks direct
+         * connections needs a TURN server (turnUsername and turnCredential then apply to its urls).
+         */
+        private List<String> iceUrls = new ArrayList<>(List.of("stun:stun.l.google.com:19302"));
+
+        private String turnUsername = "";
+
+        private String turnCredential = "";
+
+        /** The most people in one call: every browser sends its video to every other one. */
+        private int maxPeople = 8;
+
+        /** How often a page says it is still in the call; one silent for three times this has left. */
+        private int heartbeatSeconds = 10;
+
+        @lombok.Getter(lombok.AccessLevel.NONE)
+        private final String randomKey = java.util.UUID.randomUUID() + "-" + java.util.UUID.randomUUID();
+
+        String key() {
+            return key == null || key.isBlank() ? randomKey : key;
+        }
+
+        /** RTCPeerConnection's iceServers: STUN urls plain, TURN urls with their username and credential. */
+        public List<java.util.Map<String, Object>> iceServers() {
+            List<java.util.Map<String, Object>> servers = new ArrayList<>();
+            for (String url : iceUrls) {
+                if (url == null || url.isBlank()) {
+                    continue;
+                }
+                java.util.Map<String, Object> server = new java.util.LinkedHashMap<>();
+                server.put("urls", url.trim());
+                if (url.trim().startsWith("turn") && turnUsername != null && !turnUsername.isBlank()) {
+                    server.put("username", turnUsername);
+                    server.put("credential", turnCredential == null ? "" : turnCredential);
+                }
+                servers.add(server);
+            }
+            return servers;
+        }
+    }
 
     @Data
     public static class Galene {
