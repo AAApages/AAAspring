@@ -139,6 +139,66 @@ class ToolchainStationRulesTest {
     }
 
     @Test
+    void gitVillageRejectsValuesCopiedFromTheInstructions() {
+        for (String email : List.of("your-email@gmail.com", "you@yourdomain", "ada@example.org")) {
+            assertFalse(result("git-village-hall", "git-email", 0, email).passed(), email);
+        }
+        for (String email : List.of("t***@gmail.com", "thankyou@gmail.com")) {
+            assertTrue(result("git-village-hall", "git-email", 0, email).passed(), email);
+        }
+        assertFalse(result("git-village-hall", "git-name", 0, "Your Name").passed());
+        assertTrue(result("git-village-hall", "git-name", 0, "Ada Yourname-Smith").passed());
+    }
+
+    @Test
+    void theRubyThatComesWithMacosIsTooOld() {
+        assertFalse(result("compiler-canyon-forge", "ruby", 0, "ruby 2.6.10p210 (2022-04-12 revision 67958) [universal.arm64e-darwin24]").passed());
+        for (String ruby : List.of("ruby 3.0.2p107 (2021-07-07)", "ruby 4.0.0 (2025-12-25)", "ruby 10.1.0")) {
+            assertTrue(result("compiler-canyon-forge", "ruby", 0, ruby).passed(), ruby);
+        }
+    }
+
+    @Test
+    void failedChecksSayWhatWentWrong() {
+        assertTrue(reason("compiler-canyon-forge", "ruby", 127, "command not found: ruby").contains("could not find the command ruby"));
+        assertTrue(reason("github-gateway-arch", "remote-branch", 124, "timed out after 30s").contains("too long"));
+        assertTrue(reason("git-village-hall", "git-name", 1, "").contains("not set up yet"));
+        assertTrue(reason("terminal-town-gate", "pages-clone", 0, "/home/ada/pages").contains("/home/ada/pages"));
+        // The agent's own explanations and a command's first error line are shown as they are
+        String misspelled = "You set user.nmae, but the setting is spelled user.name.";
+        assertEquals(misspelled, reason("git-village-hall", "git-name", 1, misspelled));
+        assertEquals("No module named pip", reason("compiler-canyon-forge", "pip", 1, "\n\u001b[31mNo module named pip\u001b[0m\nmore"));
+        assertEquals("", result("editor-isle-tower", "editor", 0, "1.94.2").reason());
+        assertTrue(reason("build-bridge", "bundle-check", 1, "x".repeat(4000)).length() < 250);
+    }
+
+    @Test
+    void anOldAptUpdateSaysHowOldInsteadOfShowingSeconds() {
+        String reason = reason("terminal-town-gate", "apt-lists-refreshed", 0, String.valueOf(3 * 24 * 3600 + 5));
+        assertTrue(reason.startsWith("The last apt update was 3 days ago; it must be within "), reason);
+        assertFalse(reason.contains("259205"), reason);
+        assertTrue(reason("terminal-town-gate", "apt-lists-refreshed", 1,
+                "apt has not refreshed its package lists on this computer. Run: sudo apt update").startsWith("apt has not"));
+    }
+
+    @Test
+    void reasonsNeverRepeatATokenInAUrl() {
+        String reason = reason("github-gateway-arch", "remote-branch", 128,
+                "fatal: unable to access 'https://ada:ghp_secret@github.com/ada/pages.git/'");
+        assertFalse(reason.contains("ghp_secret"), reason);
+        assertTrue(reason.contains("github.com/ada/pages.git"), reason);
+    }
+
+    private CheckResult result(String stationId, String checkId, int exitCode, String output) {
+        return stations.evaluate(stationId, "linux", List.of(new Evidence(checkId, exitCode, output))).stream()
+                .filter(check -> check.id().equals(checkId)).findFirst().orElseThrow();
+    }
+
+    private String reason(String stationId, String checkId, int exitCode, String output) {
+        return result(stationId, checkId, exitCode, output).reason();
+    }
+
+    @Test
     void gatewayAndSummitAcceptGitOutput() {
         assertTrue(passes("github-gateway-arch",
                 new Evidence("github-remote", 0, "origin\thttps://github.com/hope/portfolio.git (fetch)"),
