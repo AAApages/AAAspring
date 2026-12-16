@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 
 import com.open.spring.mvc.groups.CapstoneMentorGroups;
+import com.open.spring.mvc.groups.MentorRules;
 import com.open.spring.mvc.person.Email.Email;
 import com.open.spring.mvc.person.Email.ResetCode;
 import com.open.spring.mvc.person.Email.VerificationCode;
@@ -274,6 +275,10 @@ public class PersonViewController {
         }
 
         System.out.println(roleName);
+        // addRoleToPerson only gives roles that exist, and ROLE_MENTOR is otherwise made at a mentor's first sign-in
+        if (MentorRules.ROLE_MENTOR.equals(roleName)) {
+            repository.findOrCreateRole(roleName);
+        }
         repository.addRoleToPerson(roleDto.getUid(), roleName);  // Add the role to the person
         logger.info("AUDIT role_update actor={} target={} role={}", userDetails.getUsername(), roleDto.getUid(), roleName);
 
