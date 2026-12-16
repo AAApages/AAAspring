@@ -87,6 +87,43 @@ public class AiGradingRouter {
         throw new AiProviderFailure(true,
             "No configured AI credential could complete grading. Your submission remains saved for review.");
     }
+    /**
+     * Help a person asks for while they wait, such as Lesson Builder hints: their own keys first, then
+     * the house model (OCS Intelligence, when an admin points it there), then the school's keys. Their
+     * own keys go first so a busy house model doesn't slow down someone who brought a key.
+     * Throws AiProviderFailure when none of them answers.
+     */
+    public String generateForPerson(String prompt, Submitter submitter) {
+        Set<String> attempted = new HashSet<>();
+        if (submitter instanceof Person person && person.getId() != null) {
+            for (AiProvider provider : AiProvider.values()) {
+                if (!client.isConfigured(provider)) continue;
+                String key = connections.credential(person.getId(), provider).orElse(null);
+                String output = attempt(provider, key, prompt, "personal", attempted, 0);
+                if (output != null) return output;
+            }
+        }
+        if (house != null) {
+            long started = System.nanoTime();
+            try {
+                logger.info("AI provider request started submission={} source=house", MDC.get("aiSubmissionId"));
+                AiHouseModelClient.Reply reply = house.generate(prompt);
+                logger.info("AI provider response received submission={} source=house model={} elapsedMs={}",
+                    MDC.get("aiSubmissionId"), reply.model(), (System.nanoTime() - started) / 1_000_000);
+                return reply.text();
+            } catch (AiProviderFailure e) {
+                logger.warn("AI house attempt failed submission={} httpStatus={} fallback={}",
+                    MDC.get("aiSubmissionId"), e.getHttpStatus(), e.isOperational());
+                if (!e.isOperational()) throw e;
+            }
+        }
+        String output = attempt(AiProvider.gemini, systemGeminiKey, prompt, "system", attempted, 0);
+        if (output != null) return output;
+        output = attempt(AiProvider.groq, systemGroqKey, prompt, "system", attempted, 0);
+        if (output != null) return output;
+        logger.warn("AI help exhausted credentials submission={}", MDC.get("aiSubmissionId"));
+        throw new AiProviderFailure(true, "No configured AI credential could answer.");
+    }
     private String attempt(AiProvider provider, String key, String prompt, String source, Set<String> attempted, int hackCount) {
         String submissionId = MDC.get("aiSubmissionId");
         GroqOutputBudget budget = GroqOutputBudget.forHackCount(hackCount);
