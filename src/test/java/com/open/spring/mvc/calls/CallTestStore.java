@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,6 +28,7 @@ import com.open.spring.mvc.directmessages.DirectMessageConversation;
 import com.open.spring.mvc.directmessages.DirectMessageConversationJpaRepository;
 import com.open.spring.mvc.directmessages.DirectMessageService;
 import com.open.spring.mvc.groups.CourseGroupProperties;
+import com.open.spring.mvc.groups.GroupChatRealtimeService;
 import com.open.spring.mvc.groups.Groups;
 import com.open.spring.mvc.groups.GroupsJpaRepository;
 import com.open.spring.mvc.person.Person;
@@ -68,6 +70,11 @@ final class CallTestStore {
     final CallConnectionService connections;
     final CallModerationService moderation;
     final CallLiveService live;
+    /** The group chats a call's record is written into (CallRecords). */
+    final GroupChatRealtimeService groupChats = mock(GroupChatRealtimeService.class);
+    final CallRecords records;
+    // The records' writes, held until writeRecords() runs them, as their own thread would.
+    private final List<Runnable> pendingRecords = new ArrayList<>();
     private final List<CallAttendanceEntity> attendanceRows = new ArrayList<>();
     private long nextAttendanceId = 1;
 
@@ -142,6 +149,12 @@ final class CallTestStore {
         when(attendance.findByCallRoomIdAndLeftAtIsNull(anyLong())).thenAnswer(call -> attendanceRows.stream()
                 .filter(row -> row.getCallRoomId().equals(call.getArgument(0)) && row.getLeftAt() == null)
                 .toList());
+        when(attendance.findByCallRoomIdAndLeftAtGreaterThanEqualOrderByJoinedAtAsc(anyLong(), any()))
+                .thenAnswer(call -> attendanceRows.stream()
+                        .filter(row -> row.getCallRoomId().equals(call.getArgument(0)) && row.getLeftAt() != null
+                                && !row.getLeftAt().isBefore(call.getArgument(1)))
+                        .sorted(Comparator.comparing(CallAttendanceEntity::getJoinedAt))
+                        .toList());
 
         if (connector == null) {
             galene = mock(GaleneModerators.class);
@@ -157,8 +170,9 @@ final class CallTestStore {
         supervisor = new CallSupervisor(presence, policy, galene, scheduler, scheduler.clock);
         directory = new CallDirectory(presence, supervisor, galene, people, policy);
         attendanceService = new CallAttendanceService(attendance, properties);
+        records = new CallRecords(attendance, people, groups, groupChats, directMessages, pendingRecords::add);
         connections = new CallConnectionService(rooms, presence, attendanceService, supervisor, directory, galene,
-                events, policy, properties, scheduler);
+                events, policy, properties, scheduler, records);
         tokens = new CallTokenService(service, presence, supervisor, galene, properties, policy);
         moderation = new CallModerationService(service, presence, supervisor, directory, galene, connections,
                 properties, policy);
@@ -175,7 +189,7 @@ final class CallTestStore {
     /** The /api/calls controller over this store, as Spring wires it. */
     CallApiRestController controller() {
         return new CallApiRestController(properties, new CallRequestGuard(properties), service, tokens, moderation,
-                live, presence, people);
+                live, presence, people, records);
     }
 
     /** The calls advice, reading this store's settings through a provider as Spring hands them over. */
@@ -191,6 +205,13 @@ final class CallTestStore {
 
     List<CallAttendanceEntity> attendanceRows() {
         return List.copyOf(attendanceRows);
+    }
+
+    /** Runs the call records' writes waiting so far, in order, as their thread would. */
+    void writeRecords() {
+        List<Runnable> waiting = List.copyOf(pendingRecords);
+        pendingRecords.clear();
+        waiting.forEach(Runnable::run);
     }
 
     private CallAttendanceEntity saveAttendance(CallAttendanceEntity row) {

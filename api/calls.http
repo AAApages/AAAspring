@@ -1,7 +1,8 @@
 ### Calls API Tests
 
 This file exercises the routes under `/api/calls`: opening and reading a
-room, a pass into the room on Galène and the live calls list. See
+room, a pass into the room on Galène, a room display's watch-only pass and
+the live calls list. See
 docs/calls-architecture.md for how they work and what each returns, and
 docs/calls-deployment.md for running a local Galène server.
 
@@ -76,14 +77,23 @@ X-Origin: client
 Content-Type: application/json
 Accept: application/json
 
-### 6. The live calls on the CSA course page -> 200 with a JSON array (empty until someone joins)
+### 6. A room display's pass -> 200, canModerate false and a token whose permissions are []
+# Moderators only (the admin is one); 403 NOT_A_MODERATOR for anyone else.
+
+POST {{baseUrl}}/api/calls/{{openCall.response.body.id}}/display
+Origin: {{pageOrigin}}
+X-Origin: client
+Content-Type: application/json
+Accept: application/json
+
+### 7. The live calls on the CSA course page -> 200 with a JSON array (empty until someone joins)
 
 GET {{baseUrl}}/api/calls/live?course=csa
 Origin: {{pageOrigin}}
 X-Origin: client
 Accept: application/json
 
-### 7. A purpose calls.purposes doesn't list -> 400 UNKNOWN_PURPOSE
+### 8. A purpose calls.purposes doesn't list -> 400 UNKNOWN_PURPOSE
 
 POST {{baseUrl}}/api/calls
 Origin: {{pageOrigin}}
@@ -97,7 +107,7 @@ Accept: application/json
   "purpose": "party"
 }
 
-### 8. Without the page headers -> 403 origin_rejected
+### 9. Without the page headers -> 403 origin_rejected
 
 GET {{baseUrl}}/api/calls/{{openCall.response.body.id}}
 Accept: application/json

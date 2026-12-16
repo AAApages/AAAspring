@@ -200,7 +200,7 @@ final class PolicyFile {
         }
 
         Set<String> used = new TreeSet<>();
-        for (Iterator<Map.Entry<String, JsonNode>> paths = root.get("paths").fields(); paths.hasNext(); ) {
+        for (Iterator<Map.Entry<String, JsonNode>> paths = root.get("paths").properties().iterator(); paths.hasNext(); ) {
             Map.Entry<String, JsonNode> path = paths.next();
             String written = path.getKey();
             if (!written.startsWith("/") || written.chars().anyMatch(Character::isWhitespace)) {
@@ -209,7 +209,7 @@ final class PolicyFile {
             if (!path.getValue().isObject() || path.getValue().isEmpty()) {
                 throw refuse(written + " needs at least one method");
             }
-            for (Iterator<Map.Entry<String, JsonNode>> methods = path.getValue().fields(); methods.hasNext(); ) {
+            for (Iterator<Map.Entry<String, JsonNode>> methods = path.getValue().properties().iterator(); methods.hasNext(); ) {
                 Map.Entry<String, JsonNode> method = methods.next();
                 if (!METHODS.contains(method.getKey())) {
                     throw refuse(written + ": " + method.getKey() + " is not a method; the methods are " + METHODS);
@@ -239,7 +239,7 @@ final class PolicyFile {
     /** Each group's name with the level it stands for, "roles:ROLE_A,ROLE_B". */
     private static Map<String, String> groups(JsonNode node, Set<String> roleNames) {
         Map<String, String> groups = new LinkedHashMap<>();
-        for (Iterator<Map.Entry<String, JsonNode>> fields = node.fields(); fields.hasNext(); ) {
+        for (Iterator<Map.Entry<String, JsonNode>> fields = node.properties().iterator(); fields.hasNext(); ) {
             Map.Entry<String, JsonNode> field = fields.next();
             String name = field.getKey();
             if (!GROUP_NAME.matcher(name).matches() || name.equals(SIGNED_IN)) {

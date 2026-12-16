@@ -55,12 +55,13 @@ public class PushNotificationService {
     private static final int TTL_SECONDS = 60 * 60 * 24; // keep undelivered pushes for a day
     private static final int MAX_BODY_CHARS = 140;
     // The markers Messages puts in a body for the page to read: a reply's quote, shared files,
-    // a code block, a pin, and the course chats' events and lessons. A phone shouldn't show them.
+    // a code block, a pin, the course chats' events and lessons, and a call's record (only Spring
+    // writes those, CallRecords). A phone shouldn't show them.
     // Pages lists the same names in ANY_MARKER_PATTERN (assets/js/chat/chat-reply.js), so a
     // marker added there needs adding here too, or its raw text shows up in DM notifications.
     // No marker Pages writes has a bracket inside it (it escapes or URL-encodes them), so the
     // payload leaves out "[" as well: that keeps matching linear when a body is full of "[[".
-    private static final Pattern CHAT_MARKER = Pattern.compile("\\[\\[(reply|event|lesson|files|code|pin|unpin):[^\\[\\]]*\\]\\]");
+    private static final Pattern CHAT_MARKER = Pattern.compile("\\[\\[(reply|event|lesson|files|code|pin|unpin|call):[^\\[\\]]*\\]\\]");
     /** How long an unchanged subscription goes before a re-send refreshes last_used_at. */
     private static final Duration RESEEN_AFTER = Duration.ofDays(1);
 
@@ -287,6 +288,9 @@ public class PushNotificationService {
 
     // What a message that was only markers did, said after the sender's name (the title).
     private static String onlyMarkers(Set<String> markers) {
+        if (markers.contains("call")) {
+            return "started a call"; // a call's end isn't pushed (DirectMessageService.postRecord)
+        }
         if (markers.contains("pin")) {
             return "pinned a message";
         }

@@ -1,6 +1,11 @@
 package com.open.spring.mvc.assignments;
 
+import java.io.InputStream;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -16,6 +21,9 @@ import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.hibernate.Hibernate;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -40,6 +48,16 @@ public class AssignmentAiGradingService {
     private static final Pattern GIST_URL = Pattern.compile(
             "^https?://gist\\.github\\.com/.*$",
             Pattern.CASE_INSENSITIVE);
+    /** A student's published site: <name>.github.io (GitHub Pages) or <name>.opencodingsociety.com. */
+    private static final Pattern STUDENT_SITE_HOST = Pattern.compile(
+            "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.(?:github\\.io|opencodingsociety\\.com)$",
+            Pattern.CASE_INSENSITIVE);
+    /** The course's own sites, which hold the lessons rather than a student's work. */
+    private static final java.util.Set<String> COURSE_SITE_HOSTS = java.util.Set.of(
+            "pages.opencodingsociety.com", "spring.opencodingsociety.com", "ai.opencodingsociety.com",
+            "open-coding-society.github.io");
+    private static final int MAX_SITE_BYTES = 2_000_000;
+    private static final int MAX_SITE_REDIRECTS = 3;
     private static final Pattern GIST_ID = Pattern.compile("[a-fA-F0-9]{6,64}");
     private static final String GIST_MANIFEST_FILE = "ocs.json";
     private static final int MAX_SUBMISSION_CHARS = 60000;
@@ -91,6 +109,36 @@ public class AssignmentAiGradingService {
         return url != null && GIST_URL.matcher(url.trim()).matches();
     }
 
+    /** Validates a student site link, e.g. https://jdoe.github.io/student/ or https://jdoe.opencodingsociety.com/blog/. */
+    public static boolean isStudentSiteUrl(String url) {
+        return studentSiteUri(url) != null;
+    }
+
+    /**
+     * The https address a student site link is fetched at, without its fragment; null for any other
+     * host (the course's own sites included), a port or a user part.
+     */
+    static URI studentSiteUri(String url) {
+        if (url == null) {
+            return null;
+        }
+        try {
+            URI uri = new URI(url.trim());
+            String scheme = uri.getScheme();
+            if (!("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme))
+                    || uri.getRawUserInfo() != null || uri.getPort() != -1
+                    || uri.getHost() == null || !STUDENT_SITE_HOST.matcher(uri.getHost()).matches()
+                    || COURSE_SITE_HOSTS.contains(uri.getHost().toLowerCase(java.util.Locale.ROOT))) {
+                return null;
+            }
+            String path = uri.getRawPath() == null || uri.getRawPath().isEmpty() ? "/" : uri.getRawPath();
+            return new URI("https://" + uri.getHost().toLowerCase(java.util.Locale.ROOT) + path
+                    + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery()));
+        } catch (URISyntaxException e) {
+            return null;
+        }
+    }
+
     public GradeResult grade(AssignmentSubmission submission) throws Exception {
         return grade(submission, false);
     }
@@ -117,22 +165,34 @@ public class AssignmentAiGradingService {
         }
     }
 
-    private GradeResult gradeSubmission(AssignmentSubmission submission, boolean overnight) throws Exception {
+    /**
+     * The submission's text as grading reads it: a code submission's Gist holds only the runners the
+     * student selected, and text answers come with it. Empty when there is nothing readable. Reads
+     * GitHub and stored files, so it is slow; callers never log the text.
+     */
+    public java.util.Optional<String> readSubmissionText(AssignmentSubmission submission) throws Exception {
+        SubmissionText text = resolveText(submission);
+        return text.notGradeableReason != null || text.text == null || text.text.isBlank()
+                ? java.util.Optional.empty() : java.util.Optional.of(text.text);
+    }
+
+    private SubmissionText resolveText(AssignmentSubmission submission) throws Exception {
         Map<String, Object> content = submission.getContent();
         String contentType = content == null ? null : String.valueOf(content.getOrDefault("type", "")).trim();
-
-        SubmissionText submissionText;
         if ("github_issue".equalsIgnoreCase(contentType) || "link".equalsIgnoreCase(contentType)) {
-            submissionText = fetchGithubLinkText(content);
+            return fetchGithubLinkText(content);
         } else if ("code".equalsIgnoreCase(contentType)) {
-            submissionText = fetchGistText(content);
+            return fetchGistText(content);
         } else if ("file".equalsIgnoreCase(contentType)) {
-            submissionText = fetchNotebookText(content, storageFolder(submission.getSubmitter()));
+            return fetchNotebookText(content, storageFolder(submission.getSubmitter()));
         } else if (content != null) {
-            submissionText = fetchInlineText(content);
-        } else {
-            submissionText = SubmissionText.notGradeable("The submission has no content to grade.");
+            return fetchInlineText(content);
         }
+        return SubmissionText.notGradeable("The submission has no content to grade.");
+    }
+
+    private GradeResult gradeSubmission(AssignmentSubmission submission, boolean overnight) throws Exception {
+        SubmissionText submissionText = resolveText(submission);
 
         if (submissionText.notGradeableReason != null) {
             logger.info("AI grading skipped submission={} reason=content_not_gradeable", submission.getId());
@@ -254,9 +314,13 @@ public class AssignmentAiGradingService {
         if (isGithubIssueUrl(url)) {
             return fetchGithubIssueText(content);
         }
+        URI site = studentSiteUri(url);
+        if (site != null) {
+            return fetchStudentSiteText(site);
+        }
         if (!isGithubBlobUrl(url)) {
-            return SubmissionText.notGradeable(
-                    "This submission must be a GitHub issue or GitHub file link, so it was not graded.");
+            return SubmissionText.notGradeable("This submission must be a GitHub issue, a GitHub file, or a page on a"
+                    + " github.io or opencodingsociety.com site, so it was not graded.");
         }
 
         Matcher matcher = GITHUB_BLOB_URL.matcher(url);
@@ -282,6 +346,115 @@ public class AssignmentAiGradingService {
             return SubmissionText.of("JUPYTER NOTEBOOK", fileContent);
         }
         return SubmissionText.of("CODE FILE", fileContent);
+    }
+
+    private SubmissionText fetchStudentSiteText(URI site) throws Exception {
+        String html = fetchStudentSiteHtml(site);
+        URI trimmed = withoutTrailingSlash(site);
+        if (html == null && trimmed != null) {
+            // GitHub Pages serves page.html at /page but answers 404 for /page/, a common paste.
+            site = trimmed;
+            html = fetchStudentSiteHtml(site);
+        }
+        if (html == null) {
+            return SubmissionText.notGradeable("The page could not be viewed, so no score was assigned.");
+        }
+        String text = pageText(html, site.toString());
+        if (text.isBlank()) {
+            return SubmissionText.notGradeable("The page had no readable text, so no score was assigned.");
+        }
+        return SubmissionText.of("WEB PAGE", text, "\nThe submission is the text of the student's published page;"
+                + " its scripts and styles were left out, so judge only what the text shows.");
+    }
+
+    /** The address without the trailing slashes of its path, or null when the path has none (or is just "/"). */
+    static URI withoutTrailingSlash(URI site) {
+        String path = site.getRawPath();
+        if (path == null || path.length() <= 1 || !path.endsWith("/")) {
+            return null;
+        }
+        String trimmed = path.replaceFirst("/+$", "");
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        return URI.create("https://" + site.getHost() + trimmed
+                + (site.getRawQuery() == null ? "" : "?" + site.getRawQuery()));
+    }
+
+    /**
+     * The page's HTML or plain text, following redirects only to other student sites. Null when it
+     * can't be read: not found, not a page, or a host that resolves to a private address.
+     */
+    String fetchStudentSiteHtml(URI uri) throws Exception {
+        for (int hop = 0; hop <= MAX_SITE_REDIRECTS; hop++) {
+            if (!publicHost(uri.getHost())) {
+                return null;
+            }
+            HttpRequest request = HttpRequest.newBuilder(uri)
+                    .timeout(Duration.ofSeconds(20))
+                    .header("Accept", "text/html,text/plain;q=0.9")
+                    .header("User-Agent", "OpenCodingSociety-assignment-grader")
+                    .GET().build();
+            HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            try (InputStream body = response.body()) {
+                int status = response.statusCode();
+                if (status >= 300 && status < 400) {
+                    String location = response.headers().firstValue("Location").orElse(null);
+                    try {
+                        uri = location == null ? null : studentSiteUri(uri.resolve(location).toString());
+                    } catch (IllegalArgumentException e) {
+                        uri = null;
+                    }
+                    if (uri == null) {
+                        return null;
+                    }
+                    continue;
+                }
+                String type = response.headers().firstValue("Content-Type").orElse("").toLowerCase(java.util.Locale.ROOT);
+                if (status != 200 || !(type.contains("text/html") || type.contains("text/plain"))) {
+                    return null;
+                }
+                return new String(body.readNBytes(MAX_SITE_BYTES), StandardCharsets.UTF_8);
+            }
+        }
+        return null;
+    }
+
+    /** False when the host is unknown or any of its addresses is loopback, private or link-local. */
+    private static boolean publicHost(String host) {
+        try {
+            for (InetAddress address : InetAddress.getAllByName(host)) {
+                boolean uniqueLocal = address instanceof Inet6Address && (address.getAddress()[0] & 0xfe) == 0xfc;
+                if (address.isLoopbackAddress() || address.isSiteLocalAddress() || address.isLinkLocalAddress()
+                        || address.isAnyLocalAddress() || address.isMulticastAddress() || uniqueLocal) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (UnknownHostException e) {
+            return false;
+        }
+    }
+
+    /**
+     * A page's readable text: its main or article content when it has one (else the body without the
+     * site header and footer), without scripts, styles, navigation or form controls. Code blocks keep
+     * their layout.
+     */
+    static String pageText(String html, String baseUri) {
+        Document page = Jsoup.parse(html, baseUri);
+        Element root = page.selectFirst("main, article");
+        if (root == null) {
+            root = page.body();
+            root.select("header, footer").remove();
+        }
+        // The lessons' Code Runner shows its code in the "View IPYNB Source" block; its controls and
+        // output placeholder are only noise.
+        root.select("script, style, noscript, template, svg, iframe, nav, button, select, input,"
+                + " .code-runner-container .control-panel, .code-runner-container .output-container").remove();
+        String text = root.wholeText().replaceAll("[ \\t\\x0B\\f\\r]+\\n", "\n").replaceAll("\\n{3,}", "\n\n").trim();
+        String title = page.title().trim();
+        return title.isEmpty() || text.isEmpty() ? text : "Title: " + title + "\n\n" + text;
     }
 
     private SubmissionText fetchGistText(Map<String, Object> content) throws Exception {

@@ -960,8 +960,9 @@ public class AssignmentSubmissionAPIController {
             return "A github_issue submission must be a public GitHub issue or file link";
         }
         // "link" is deliberately unrestricted — any URL is accepted. It just isn't
-        // AI-gradable unless it happens to be a GitHub issue/file link, which
-        // AssignmentAiGradingService already handles gracefully (notGradeable, not an error).
+        // AI-gradable unless it is a GitHub issue/file link or a page on a student's
+        // github.io or opencodingsociety.com site; AssignmentAiGradingService marks
+        // anything else notGradeable, not an error.
         if ("code".equalsIgnoreCase(type) && !AssignmentAiGradingService.isGistUrl(url)) {
             return "A code submission must include a valid Gist link";
         }

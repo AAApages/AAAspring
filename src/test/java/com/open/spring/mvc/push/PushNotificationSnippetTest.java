@@ -36,6 +36,13 @@ class PushNotificationSnippetTest {
     }
 
     @Test
+    void aCallsRecordSaysACallStarted() {
+        // Only a call's start is pushed (DirectMessageService.postRecord); its fields never show.
+        assertEquals("started a call", PushNotificationService.snippet("[[call:started|5|DM|9]]"));
+        assertEquals("", PushNotificationService.snippet("[[call:started|5|DM|9]]").replace("started a call", ""));
+    }
+
+    @Test
     void theComposersHtmlBecomesPlainText() {
         assertEquals("check https://github.com/o/r/pull/3", PushNotificationService.snippet(
                 "check <a href=\"https://github.com/o/r/pull/3\" target=\"_blank\" rel=\"noopener noreferrer\">"

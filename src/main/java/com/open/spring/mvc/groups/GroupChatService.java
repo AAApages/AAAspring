@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.open.spring.mvc.S3uploads.S3FileHandler;
+import com.open.spring.mvc.calls.CallRecord;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -234,10 +235,13 @@ public class GroupChatService {
      * Edits a message and returns the group's messages as saved, or nothing when no message
      * with that id is in this group. Throws {@link SecurityException} unless the authenticated
      * requester's uid matches the stored author uid. Legacy messages without an author uid
-     * cannot be edited.
+     * cannot be edited, and neither can a call's record (CallRecord); an edit can't add one.
      */
     public Optional<List<GroupChatMessage>> editMessage(String groupName, String messageId, String newMessage, String requesterUid) {
         if (messageId == null) return Optional.empty();
+        if (CallRecord.isIn(newMessage)) {
+            throw new IllegalArgumentException("A message can't hold a call's record");
+        }
         synchronized (messageLocks.computeIfAbsent(groupName, name -> new Object())) {
             List<MessagesLine> lines = readMessagesOrThrow(groupName);
             GroupChatMessage target = find(lines, messageId);
@@ -246,6 +250,9 @@ public class GroupChatService {
             }
             if (requesterUid == null || !requesterUid.equals(target.getAuthor_uid())) {
                 throw new SecurityException("Not the message sender");
+            }
+            if (CallRecord.isRecord(target.getMessage())) {
+                throw new SecurityException("A call's record can't be changed");
             }
             target.setMessage(newMessage);
             target.setEdited(true);
@@ -256,7 +263,7 @@ public class GroupChatService {
 
     /**
      * Deletes a message and returns whether one with that id was in this group. Same ownership
-     * rule as {@link #editMessage}; throws {@link SecurityException} on mismatch.
+     * rule as {@link #editMessage}; throws {@link SecurityException} on mismatch, and for a call's record.
      */
     public boolean deleteMessage(String groupName, String messageId, String requesterUid) {
         if (messageId == null) return false;
@@ -266,6 +273,9 @@ public class GroupChatService {
             if (target == null) return false;
             if (requesterUid == null || !requesterUid.equals(target.getAuthor_uid())) {
                 throw new SecurityException("Not the message sender");
+            }
+            if (CallRecord.isRecord(target.getMessage())) {
+                throw new SecurityException("A call's record can't be deleted");
             }
 
             lines.removeIf(line -> line.message() == target);

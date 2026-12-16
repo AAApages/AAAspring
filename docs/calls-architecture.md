@@ -19,18 +19,19 @@ created, and nothing runs at night. Nothing changes on a server until someone tu
 |---|---|
 | `CallApiRestController` | `/api/calls` routes. Checks the off switch, the page origin and the signed-in person, then asks a service. |
 | `CallRoomService` | Who may join a room, and the find-or-create of each context's room. |
-| `CallTokenService` | A pass: who may join, then the safety rules, then the pass. |
+| `CallTokenService` | A pass: who may join, then the safety rules, then the pass. Also a room display's watch-only pass. |
 | `GaleneModerators`, `GaleneModerator` | Spring's connection to each room in use, as the room's only operator: hears joins and leaves, sends kicks and the room's people. |
 | `CallConnectionService` | What a join or leave changes: the checks on a new connection, presence, attendance, the room's state, then the rules. |
-| `CallDirectory` | The room's people (names, role labels, who is paused), handed to every page in the room. |
+| `CallDirectory` | The room's people (names, role labels, who is paused, whose shared screen is on the room display), handed to every page in the room. |
 | `CallSupervisor` | Keeps the rules during a call (sends a mentor left with students to the lobby), on its own thread, and keeps who a moderator paused. |
-| `CallModerationService` | A moderator pausing, resuming or removing someone, or ending the call. |
+| `CallModerationService` | A moderator pausing, resuming or removing someone, picking whose shared screen the room display shows, or ending the call. |
 | `CallAttendanceService` | Attendance rows, and the nightly clean-up. |
 | `CallEvents`, `CallEvent` | "A call is live" frames on the group's or DM's chat topic. |
+| `CallRecords`, `CallRecord` | Each call's start and end as lines in its chat, so the chat keeps a record of its calls. |
 | `CallLiveService` | The live calls a person may join, for course pages. |
 | `CallPolicy` | The safety rules, as pure functions of the settings and who is connected. |
-| `CallPresence` | Who is connected to each room (by Galène connection) and who was removed, in memory, and who each pass was made for. |
-| `GaleneTokens`, `CallIdentity` | Galène's pass format, and each person's opaque identity in Galène. |
+| `CallPresence` | Who is connected to each room (by Galène connection) and who was removed, in memory, who each pass was made for, which identities are room displays, and whose share each room's display shows. |
+| `GaleneTokens`, `CallIdentity` | Galène's pass format, and each person's (and each room display's) opaque identity in Galène. |
 | `CallRoomEntity`, `CallAttendanceEntity` + repositories | The `call_room` and `call_attendance` tables. |
 | `CallRoomTableInitializer`, `CallAttendanceTableInitializer` | Create the tables on boot when calls are on (ddl-auto is `none`). |
 | `CallRequestGuard` | Only OCS pages may call the routes: `X-Origin: client`, an exact origin from `calls.allowed-origins`, JSON on writes. |
@@ -57,11 +58,13 @@ connects to Galène. Errors are `{"reason": ...}`.
 
 | Route | Answers |
 |---|---|
-| `POST /api/calls` `{"contextType":"GROUP","contextKey":"12","purpose":"standup"}` | 200 `{"id","state","title","contextType","contextKey","purpose","participantCount","paused"}`; 400 `UNKNOWN_CONTEXT_TYPE`, `UNKNOWN_PURPOSE` or `invalid_body`; 403 `NOT_A_MEMBER`; 404 `UNKNOWN_CONTEXT` (no such group or DM, or a course not in `courses.class-groups`) |
+| `POST /api/calls` `{"contextType":"GROUP","contextKey":"12","purpose":"standup"}` | 200 `{"id","state","title","contextType","contextKey","purpose","participantCount","paused","chat"}`; 400 `UNKNOWN_CONTEXT_TYPE`, `UNKNOWN_PURPOSE` or `invalid_body`; 403 `NOT_A_MEMBER`; 404 `UNKNOWN_CONTEXT` (no such group or DM, or a course not in `courses.class-groups`) |
 | `GET /api/calls/{id}` | 200 the same fields; 403 `NOT_A_MEMBER`; 404 `CALL_NOT_FOUND` |
 | `POST /api/calls/{id}/token` | 200 `{"url","group","token","expiresIn":60,"canModerate"}`; 403 `WAITING_FOR_SUPERVISOR`, `WAITING_FOR_SECOND_ADULT`, `PAUSED`, `REMOVED` or `NOT_A_MEMBER`; 503 `MEDIA_UNAVAILABLE` while `calls.galene.*` isn't set or Galène doesn't answer |
 | `POST /api/calls/{id}/participants/{identity}/pause`, `/resume`, `/remove` | 204; 403 `NOT_A_MODERATOR`; 404 `PARTICIPANT_NOT_FOUND` (pause someone not connected, resume someone nobody paused); 409 `WAITING_FOR_SUPERVISOR` (resume while the rules would keep them waiting; the pause is over anyway); 503 `MEDIA_UNAVAILABLE` |
+| `POST /api/calls/{id}/participants/{identity}/show`, `/hide` | 204; 403 `NOT_A_MODERATOR`; 404 `PARTICIPANT_NOT_FOUND` (show someone not connected); 503 `MEDIA_UNAVAILABLE`. `/hide` changes nothing unless that person's share is the one on the display |
 | `POST /api/calls/{id}/end` | 204; 403 `NOT_A_MODERATOR`; 503 `MEDIA_UNAVAILABLE` |
+| `POST /api/calls/{id}/display` | 200 the same fields as a token, with `canModerate` false: a watch-only pass for a room display; 403 `NOT_A_MODERATOR` or `NOT_A_MEMBER`; 503 `MEDIA_UNAVAILABLE` |
 | `GET /api/calls/live?course=csa` | 200 `[{"id","title","contextType","count","oneOnOne"}]`: the live calls with someone in them that the caller may join; with `course`, that course's room and its teams' group rooms |
 | any route | 401 `unauthorized`, 403 `origin_rejected`, 404 `calls_disabled`; 503 `CALLS_UNAVAILABLE` when the database fails (for example, a table couldn't be created) |
 
@@ -73,6 +76,9 @@ connects to Galène. Errors are `{"reason": ...}`.
 - `title` is the group's or course's name, and `null` for a DM, whose page names it.
 - `state` is `IDLE` or `LIVE`; `participantCount` counts people, not tabs. `paused` is true while a
   moderator holds the person asking; their page waits in the lobby and asks again.
+- `chat` is the chat that keeps the call's record, which the page shows beside the call:
+  `{"contextType":"GROUP","contextKey":"12"}` for a group, the DM itself for a DM, and the class
+  group's chat for a course (`null` when the course has no class group). See "A record in the chat".
 - The room's name (a random UUID) and who first opened the room are never sent; the token's
   `group` is the room's name on Galène, `<calls.galene.group>/<room name>`.
 - Two people opening a context's first room at the same moment both get the same room: the unique
@@ -94,6 +100,11 @@ person counts as the first of these their roles match: a supervisor (`ROLE_TEACH
   adults should join before a student who is alone in the room.
 - A person a moderator removed gets no new pass for that call (403 `REMOVED`), and one a moderator
   paused gets none until resumed (403 `PAUSED`).
+
+A mentor on a capstone team still waits until a teacher is in the call. `calls.policy.supervised-roles`
+is the one setting that changes that: without `ROLE_MENTOR` in it, a mentor counts by their
+`ROLE_STUDENT`, like a student, for every rule (the rules no longer see them as an adult, and calls
+stop labelling them Mentor). That choice is the teacher's, and needs no code.
 
 Before it reads who is connected, Spring joins the room itself (`GaleneModerators.ready`, below),
 so the rules read who is really there; if Galène doesn't answer within 5 seconds the answer is
@@ -158,8 +169,9 @@ A send-out is Galène's `kick`, whose message is Spring's reason (`REJOIN`, `REM
 
 After each change Spring hands every page in the room the room's people (`CallDirectory`): for each
 identity, the person's name, the roles the rules name (for labels) and whether a moderator paused
-them. It goes out as the room's group data, which only an operator can set, so a page reads names
-and labels from Spring and never from what another browser says about itself.
+them, and whether a moderator put their shared screen on the room display (`onDisplay`). It goes
+out as the room's group data, which only an operator can set, so a page reads names and labels from
+Spring and never from what another browser says about itself.
 
 `CallSupervisor` then checks the rules on its own thread, and it sends its kicks outside its lock,
 so a slow socket never holds up a pass request. When minors are connected and no supervisor is (the
@@ -174,6 +186,28 @@ there. Resuming while the rules would keep them waiting is 409, and their pause 
 A removal is kept before Spring sends the person out, so it holds even while Galène is down. Ending
 sends everyone out with `ENDED` and ends the call.
 
+## A room display
+
+A room display is a screen in a classroom (a TV or projector) that shows a call's shared screens to
+the room, like a Ditto receiver. A moderator signs its browser in and opens the call's display
+page, which asks for `POST /api/calls/{id}/display`.
+
+- The pass may only watch: its `permissions` are `[]`, Galène's `observe` level. Galène lets it
+  join and receive, aborts anything it offers to send (an offer needs `present`) and refuses its
+  chat messages (they need `message`). It asks Galène only for screen shares.
+- Its identity is the same HMAC over `calls-display:` + the moderator's uid, so it is never the
+  moderator's own identity, and Spring can tell the two apart.
+- `CallConnectionService` lets a display in and changes nothing for it: it isn't present, has no
+  attendance row, doesn't turn the room `LIVE`, isn't on the room's people, and the safety rules
+  never see it. A TV signed in as a teacher is never the supervisor a mentor waits for, and a call
+  still ends when its people leave. Spring stays in a room while a display watches it, so the
+  display gets the room's people when the next call starts. After Spring restarts it no longer
+  knows the display, sends it out with `REJOIN`, and the display page asks for a new pass.
+- A moderator picks whose shared screen the display shows (`/show`, `/hide`). Until one picks,
+  the display shows nothing from the call, because a student's share reaches the class only once a
+  teacher puts it there. The pick is on that person's entry in the room's people (`onDisplay`),
+  stays while they reload, and ends when a moderator changes it or the call ends.
+
 ## Live in the chats
 
 After each join or leave, the group's chat topic (`/topic/group/{id}`) or the DM's
@@ -183,6 +217,41 @@ today's pages are unchanged. The frame has no names and no links, because a clie
 frame on a group topic: a page that shows "live" asks `GET /api/calls/{id}` first. Course rooms send
 no frame; course pages ask `GET /api/calls/live?course=`. A supervisor may join any room, so
 supervisors see every live call there, with the one-adult-one-minor calls marked `oneOnOne`.
+
+## A record in the chat
+
+Each call leaves two lines in its chat (`CallRecords`): one when its room turns `LIVE` ("started a
+call"), and one when it ends, with how long it ran and who was there with their roles. A group's call
+is recorded in the group's chat and a DM's in the DM. A course's call goes in its class group's chat
+(the group named after the course, whose members are the call's), so a course call has a chat beside
+it too. Whoever started the call writes both lines; the end comes from the call's attendance (the
+first to join started it, and it ran until the last person left), so it is right after a restart.
+
+A line is a plain-text marker in a message's body, like a reply's `[[reply:...]]`, which Messages
+draws as one line (`CallRecord`):
+
+```text
+[[call:started|<room id>|<GROUP, DM or COURSE>|<context key>]]
+[[call:ended|<room id>|<type>|<key>|<started at>|<ended at>|<people>|<how many more>]]
+```
+
+The type and key say which call page the line's Join opens. People are `name:roles` (roles
+comma-separated), first to join first, each URL-encoded the way a page's `decodeURIComponent` reads
+them, so no name can end the marker. As many as fit in a DM's 2,000 characters are listed, and the
+last field counts the rest.
+
+- Only Spring writes these. A person's message or edit with `[[call:` in it is refused (400), and a
+  record can't be edited or deleted, even by the person it was written for (403), in a group's chat
+  and in a DM.
+- A group's line goes through `GroupChatRealtimeService.publishRecord`, which saves it under the
+  group's lock and sends it like any message. A DM's goes through `DirectMessageService.postRecord`,
+  which doesn't mark the DM read for its author, and only a call's start reaches the others' phones
+  ("started a call"; the push leaves the marker out).
+- The lines are written once the change is saved, on a thread of their own (`calls-records`), so a
+  chat that can't be written never holds up the call or the safety rules. Like attendance, a line
+  that fails is logged and the call goes on.
+- A line stays as long as the chat does. Attendance rows are still deleted after
+  `calls.attendance-days`.
 
 ## Persistence
 
@@ -209,9 +278,14 @@ On SQLite, Hibernate reports a unique-key failure as `JpaSystemException`; on My
 - `CallApiHttpTest`, `CallModerationHttpTest`, `CallLiveHttpTest`: the routes, the off switch, the
   guard, JSON fields and status codes.
 - `CallConnectionServiceTest`: what a join or leave changes, the checks on a new connection,
-  catching up after a dropped connection or a restart, and a call ending.
+  catching up after a dropped connection or a restart, a call ending, and a room display changing
+  none of it.
 - `CallDirectoryTest`: the room's people as pages get them.
+- `CallDisplayHttpTest`: a room display's pass, and a moderator picking whose share it shows.
 - `CallEventsTest`: the chat frames and their topics.
+- `CallRecordTest`, `CallRecordsTest`: the record's marker, and when and where each call's lines are
+  written. `GroupChatCallRecordTest` and `DirectMessageCallRecordTest` check that only Spring writes
+  them and that nobody can change one.
 - `CallPolicyTest`, `CallSupervisorTest`: the safety rules, and sending a mentor to the lobby during
   a call (with a scheduler and clock the test moves, `ManualCallScheduler`).
 - `CallPresenceTest`, `CallIdentityTest`, `GaleneTokensTest`: presence, identities and passes.

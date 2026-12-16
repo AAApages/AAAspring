@@ -204,6 +204,23 @@ class AssignmentSubmissionHistoryTest {
         }
 
         @Test
+        void listViewsGetWhenEachCurrentRevisionWasSubmitted() {
+            AssignmentSubmission revised = stored(7L, "https://now", null);
+            revised.setRevision(2);
+            AssignmentSubmission unrecorded = stored(8L, "https://old", null);
+            SubmissionGradeEventEntity recordedLater = SubmissionGradeEventEntity.of(8L, 1,
+                    SubmissionGradeEventEntity.Type.SUBMITTED, LocalDateTime.of(2026, 10, 27, 9, 9));
+            when(gradingService.submitEvents(List.of(7L, 8L))).thenReturn(Map.of(
+                    7L, List.of(event(1, SubmissionGradeEventEntity.Type.SUBMITTED, null, null, 0),
+                            event(2, SubmissionGradeEventEntity.Type.REVISED, null, null, 5)),
+                    8L, List.of(recordedLater)));
+
+            Map<Long, LocalDateTime> submittedAt = service.currentSubmittedAt(List.of(revised, unrecorded));
+
+            assertEquals(Map.of(7L, LocalDateTime.of(2026, 10, 27, 9, 5)), submittedAt);
+        }
+
+        @Test
         void historyListsCurrentThenEarlierRevisionsThenOldDuplicates() {
             AssignmentSubmission legacy = stored(3L, "https://legacy", 0.4);
             AssignmentSubmission current = stored(7L, "https://now", null);

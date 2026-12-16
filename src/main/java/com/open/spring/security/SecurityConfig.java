@@ -111,6 +111,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/scraper/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
                         // Personal connections and Gist creation require the caller's login.
                         .requestMatchers("/api/gist-connection", "/api/gist-connection/").authenticated()
+                        // Lesson Builder files use the caller's own GitHub connection.
+                        .requestMatchers("/api/lesson-files", "/api/lesson-files/**").authenticated()
                         .requestMatchers("/api/ai-connections", "/api/ai-connections/**").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/grades/create-gist").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/grades/create-gist/").authenticated()
@@ -187,14 +189,16 @@ public class SecurityConfig {
                         .requestMatchers("/api/plant/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
                         .requestMatchers("/api/groups/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
                         .requestMatchers("/api/grade-prediction/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
-                        .requestMatchers("/api/admin-evaluation/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
+                        .requestMatchers("/api/admin-evaluation/**").hasAnyAuthority("ROLE_TEACHER", "ROLE_ADMIN")
+                        .requestMatchers("/api/teachergradingteamteach/**").hasAnyAuthority("ROLE_TEACHER", "ROLE_ADMIN")
+                        .requestMatchers("/api/assignment_gradingsystem/**").hasAnyAuthority("ROLE_TEACHER", "ROLE_ADMIN")
                         .requestMatchers("/api/grades/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
-                        .requestMatchers("/api/progress/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
+                        .requestMatchers("/api/progress/**").hasAnyAuthority("ROLE_TEACHER", "ROLE_ADMIN")
                         .requestMatchers("/api/calendar/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
                         // Chat APIs - require authentication
                         .requestMatchers("/api/chat/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
-                        // Email send API - require authentication (sends via Gmail SMTP)
-                        .requestMatchers("/api/email/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
+                        // Email send API - teachers and admins only (sends via Gmail SMTP from the OCS account)
+                        .requestMatchers("/api/email/**").hasAnyAuthority("ROLE_TEACHER", "ROLE_ADMIN")
                         .requestMatchers("/api/files/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
                         // Sprint dates - GET requires authenticated roles
                         .requestMatchers(HttpMethod.GET, "/api/sprint-dates/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
@@ -215,6 +219,13 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/assignments/auto-create")
                             .hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT", "ROLE_ASSIGNMENT_SYNC")
                         // =============================================
+
+                        // ========== SIMILARITY SCAN ==========
+                        // Reads every student's work and spends the teacher's own AI key, so teachers and
+                        // admins only; student teachers and graders are refused here and in the service.
+                        .requestMatchers("/api/assignments/*/similarity", "/api/assignments/*/similarity/**")
+                            .hasAnyAuthority("ROLE_TEACHER", "ROLE_ADMIN")
+                        // =====================================
 
                         // ========== ASSIGNMENT SUBMISSION ==========
                         // Submission authors must be authenticated before their personal AI keys can be used.
@@ -298,7 +309,10 @@ public class SecurityConfig {
         policy.put("POST /api/face/register", "ROLE_USER|ROLE_STUDENT|ROLE_TEACHER|ROLE_ADMIN");
         policy.put("/api/face/**", "ROLE_TEACHER|ROLE_ADMIN");
         policy.put("POST /api/assignments/auto-create", "ROLE_USER|ROLE_ADMIN|ROLE_TEACHER|ROLE_STUDENT|ROLE_ASSIGNMENT_SYNC");
+        policy.put("/api/assignments/*/similarity", "ROLE_TEACHER|ROLE_ADMIN");
+        policy.put("/api/assignments/*/similarity/**", "ROLE_TEACHER|ROLE_ADMIN");
         policy.put("/api/gist-connection", "authenticated");
+        policy.put("/api/lesson-files/**", "authenticated");
         policy.put("/api/ai-connections", "authenticated");
         policy.put("/api/ai-connections/**", "authenticated");
         policy.put("POST /api/submissions/**", "authenticated");

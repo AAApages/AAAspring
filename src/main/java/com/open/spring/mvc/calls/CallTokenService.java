@@ -66,6 +66,32 @@ public class CallTokenService {
                 CallPolicy.canModerate(policy, joining));
     }
 
+    /**
+     * A pass for a room display: a classroom TV signed in as a moderator, which shows the shared
+     * screen a moderator picks (CallModerationService.show). It may only watch (GaleneTokens.watch)
+     * and has an identity of its own (CallIdentity.ofDisplay), so it is never the teacher in the
+     * call, never counts as a person or a supervisor, and isn't on the room's list of people
+     * (CallConnectionService). 403 NOT_A_MODERATOR or NOT_A_MEMBER, or 503 MEDIA_UNAVAILABLE.
+     */
+    public JoinToken displayFor(Person person, long callId) {
+        if (policy.getModeratorRoles().stream().noneMatch(person::hasRole)) { // as CallModerationService
+            throw new CallException(HttpStatus.FORBIDDEN, "NOT_A_MODERATOR");
+        }
+        CallRoomEntity room = rooms.find(person, callId);
+        CallsProperties.Galene galene = properties.getGalene();
+        if (!galene.isConfigured()) {
+            throw new CallException(HttpStatus.SERVICE_UNAVAILABLE, "MEDIA_UNAVAILABLE");
+        }
+        String roomName = room.getRoomName();
+        // Spring joins first: it names the display when it arrives, and Galène's autokick sends out
+        // anyone in a room with no operator.
+        moderators.ready(roomName);
+        String identity = CallIdentity.ofDisplay(person.getUid(), galene.getKey());
+        presence.rememberDisplay(identity);
+        return new JoinToken(galene.endpoint(), galene.groupOf(roomName), GaleneTokens.watch(properties, identity, roomName),
+                properties.getTokenTtlSeconds(), false);
+    }
+
     /** Whether a moderator paused this person in this room; the page asks while it waits in the lobby. */
     public boolean isPaused(Person person, CallRoomEntity room) {
         if (!properties.getGalene().isConfigured()) {

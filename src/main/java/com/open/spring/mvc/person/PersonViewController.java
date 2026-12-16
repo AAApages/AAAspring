@@ -9,12 +9,14 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 
+import com.open.spring.mvc.groups.CapstoneMentorGroups;
 import com.open.spring.mvc.person.Email.Email;
 import com.open.spring.mvc.person.Email.ResetCode;
 import com.open.spring.mvc.person.Email.VerificationCode;
 import com.open.spring.mvc.person.HttpRequest.HttpSender;
 
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
@@ -67,6 +69,10 @@ public class PersonViewController {
 
     @Value("${pages.site.url:https://pages.opencodingsociety.com}")
     private String pagesSiteUrl;
+
+    // A provider, so this controller also starts where there are no group beans (test slices).
+    @Autowired
+    private ObjectProvider<CapstoneMentorGroups> capstoneMentorGroups;
 
     //@Autowired
     //private PersonJpaRepository find;
@@ -525,7 +531,7 @@ public class PersonViewController {
         }
         try {
             repository.decideCapstoneRequest(personId, project, authentication.getName(), approve);
-            return ResponseEntity.ok().build();
+            return approve ? addToTeamChat(personId, project, authentication.getName()) : ResponseEntity.ok().build();
         } catch (IllegalArgumentException invalid) {
             return ResponseEntity.badRequest().body(java.util.Map.of("message", invalid.getMessage()));
         } catch (IllegalStateException refused) {
@@ -533,6 +539,31 @@ public class PersonViewController {
         } catch (org.springframework.dao.ConcurrencyFailureException overlap) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(java.util.Map.of("message", "Another change was saving at the same time. Try again."));
+        }
+    }
+
+    /**
+     * After an approval: puts the mentor in their project's group chat. The approval is already saved and stands
+     * whatever happens here, so a problem is an answer with a warning for the teacher, never an error.
+     */
+    private ResponseEntity<Object> addToTeamChat(Long personId, String project, String deciderUid) {
+        CapstoneMentorGroups chats = capstoneMentorGroups.getIfAvailable();
+        if (chats == null) {
+            return ResponseEntity.ok().build();
+        }
+        try {
+            CapstoneMentorGroups.Outcome outcome = chats.addApprovedMentor(personId, project, deciderUid);
+            java.util.Map<String, Object> answer = new java.util.LinkedHashMap<>();
+            answer.put("groupChat", outcome.status().name().toLowerCase(java.util.Locale.ROOT));
+            answer.put("group", outcome.group());
+            if (outcome.warning() != null) {
+                answer.put("warning", "Approved. " + outcome.warning());
+            }
+            return ResponseEntity.ok(answer);
+        } catch (RuntimeException failed) {
+            logger.warn("Capstone mentor not added to a chat group (project={}): {}", project, failed.toString());
+            return ResponseEntity.ok(java.util.Map.of("groupChat", "not_added",
+                    "warning", "Approved, but the mentor could not be added to the team chat. Add them in Messages."));
         }
     }
 

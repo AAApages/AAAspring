@@ -138,6 +138,33 @@ student. Both should see each other, and Spring's log should show no `Galène re
 or `connection to Galène ... failed` lines. A refused pass means the key differs between
 `groups/ocs.json` and `GALENE_KEY`.
 
+## Settings and their defaults
+
+The defaults are in `application.properties`; set any of these in `.env` to change it. Only the first
+three are needed to turn calls on.
+
+| Setting | Default | What it changes |
+|---|---|---|
+| `calls.enabled` | `false` | Off: every `/api/calls` route answers 404 and no table is made. |
+| `calls.galene.url` (`GALENE_URL`) | empty | Where browsers reach Galène. Empty: a pass request answers 503. |
+| `calls.galene.key` (`GALENE_KEY`) | empty | The key Spring signs passes with, the same one as in `groups/ocs.json`. |
+| `GALENE_TURN` | none | Galène's relay, `<public IP>:1194`. Read by Galène's container, not by Spring. |
+| `calls.galene.group` | `ocs` | Galène's group that holds every call. |
+| `calls.allowed-origins` | the Pages sites and local ports | Pages that may call `/api/calls`. |
+| `calls.purposes` | `meeting,standup` | What a call can be for. |
+| `calls.token-ttl-seconds` | `60` | How long a pass works for joining. |
+| `calls.attendance-days` | `30` | Days attendance is kept before it is deleted at night. A call's record in its chat stays. |
+| `calls.policy.supervisor-roles` | `ROLE_TEACHER,ROLE_ADMIN` | Who supervises, and may join any call. |
+| `calls.policy.supervised-roles` | `ROLE_MENTOR` | Adults who need a supervisor in the call with students. |
+| `calls.policy.minor-roles` | `ROLE_STUDENT` | Students. |
+| `calls.policy.moderator-roles` | `ROLE_TEACHER,ROLE_ADMIN` | Who may pause, remove or end. |
+| `calls.policy.supervisor-grace-seconds` | `0` | How long a mentor stays after the last teacher leaves. |
+| `calls.policy.one-adult-one-minor` | `ALLOW_AND_LIST` | `REQUIRE_SECOND_ADULT` makes one adult alone with one student wait. |
+
+A mentor on a capstone team waits until a teacher joins their call. `calls.policy.supervised-roles` is
+the one setting that changes that: without `ROLE_MENTOR` in it, a mentor counts as a student. That is
+a choice about students' safety for the school to make, so the default keeps the rule.
+
 ## Turning calls off
 
 Set `calls.enabled=false` in `.env` and restart Spring: every `/api/calls` route answers 404 and

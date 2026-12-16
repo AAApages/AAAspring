@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.open.spring.mvc.calls.CallRecord;
 import com.open.spring.mvc.groups.MentorRules;
 import com.open.spring.mvc.person.Person;
 import com.open.spring.mvc.person.PersonJpaRepository;
@@ -238,6 +239,10 @@ public class DirectMessageApiController {
         if (body.length() > DirectMessageService.MAX_BODY_LENGTH) {
             return new ResponseEntity<>(Map.of("error", "body is too long"), HttpStatus.BAD_REQUEST);
         }
+        // Only Spring writes a call's record into a chat (CallRecords).
+        if (CallRecord.isIn(body)) {
+            return new ResponseEntity<>(Map.of("error", "A message can't hold a call's record"), HttpStatus.BAD_REQUEST);
+        }
 
         DirectMessageEvent event = directMessageService.postMessage(
                 conversation, person, body, hasImage ? image : null);
@@ -285,6 +290,8 @@ public class DirectMessageApiController {
             return new ResponseEntity<>(HttpStatus.FORBIDDEN);
         } catch (IllegalStateException ex) {
             return new ResponseEntity<>(Map.of("error", ex.getMessage()), HttpStatus.CONFLICT);
+        } catch (IllegalArgumentException ex) {
+            return new ResponseEntity<>(Map.of("error", ex.getMessage()), HttpStatus.BAD_REQUEST);
         }
     }
 

@@ -44,6 +44,8 @@ public final class GaleneTokens {
         return sign(properties, MODERATOR, room, List.of("op"));
     }
 
+    // single() keeps "aud" a plain string, the form Galene's tokens use; jjwt's replacement writes an array.
+    @SuppressWarnings("deprecation")
     private static String sign(CallsProperties properties, String subject, String room, List<String> permissions) {
         CallsProperties.Galene galene = properties.getGalene();
         Instant now = Instant.now();
@@ -65,5 +67,14 @@ public final class GaleneTokens {
             logger.error("calls.galene.key isn't the base64url of a key of at least 32 bytes, so Spring can't sign Galène passes");
             throw new CallException(HttpStatus.SERVICE_UNAVAILABLE, "MEDIA_UNAVAILABLE");
         }
+    }
+
+    /**
+     * A room display's pass: no permissions at all, Galène's "observe" level (group/description.go).
+     * It may join and receive, but Galène aborts anything it offers to send (an offer needs
+     * "present") and refuses its chat messages (they need "message").
+     */
+    public static String watch(CallsProperties properties, String identity, String room) {
+        return sign(properties, identity, room, List.of());
     }
 }

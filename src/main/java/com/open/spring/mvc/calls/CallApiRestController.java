@@ -32,11 +32,12 @@ public class CallApiRestController {
     public record OpenRequest(String contextType, String contextKey, String purpose) {}
 
     /**
-     * A room as the call page sees it, with how many people are connected and whether a moderator
-     * paused the person asking; its name on Galène and who opened it stay in Spring.
+     * A room as the call page sees it, with how many people are connected, whether a moderator
+     * paused the person asking, and the chat that keeps the call's record, which the page shows
+     * beside it (null for a course with no class group); its name on Galène and who opened it stay in Spring.
      */
     public record CallView(Long id, String state, String title, String contextType, String contextKey, String purpose,
-            int participantCount, boolean paused) {
+            int participantCount, boolean paused, CallRecords.Chat chat) {
     }
 
     private final CallsProperties properties;
@@ -47,10 +48,11 @@ public class CallApiRestController {
     private final CallLiveService live;
     private final CallPresence presence;
     private final PersonJpaRepository people;
+    private final CallRecords records;
 
     public CallApiRestController(CallsProperties properties, CallRequestGuard guard, CallRoomService rooms,
             CallTokenService tokens, CallModerationService moderation, CallLiveService live, CallPresence presence,
-            PersonJpaRepository people) {
+            PersonJpaRepository people, CallRecords records) {
         this.properties = properties;
         this.guard = guard;
         this.rooms = rooms;
@@ -59,12 +61,13 @@ public class CallApiRestController {
         this.live = live;
         this.presence = presence;
         this.people = people;
+        this.records = records;
     }
 
     private CallView view(CallRoomEntity room, Person person) {
         return new CallView(room.getId(), room.getState().name(), room.getTitle(), room.getContextType().name(),
                 room.getContextKey(), room.getPurpose(), presence.present(room.getRoomName()).size(),
-                tokens.isPaused(person, room));
+                tokens.isPaused(person, room), records.chatOf(room.getContextType(), room.getContextKey()).orElse(null));
     }
 
     /**
@@ -132,6 +135,25 @@ public class CallApiRestController {
         return ResponseEntity.noContent().build();
     }
 
+    /**
+     * POST .../show - a moderator puts this person's shared screen on the room's display: 204, or 404
+     * PARTICIPANT_NOT_FOUND unless they are in the call.
+     */
+    @PostMapping("/{id:\\d+}/participants/{identity:[A-Za-z0-9_-]{1,64}}/show")
+    public ResponseEntity<Void> show(@PathVariable long id, @PathVariable String identity,
+            Authentication authentication, HttpServletRequest request) {
+        moderation.show(signedIn(authentication, request), id, identity);
+        return ResponseEntity.noContent().build();
+    }
+
+    /** POST .../hide - takes this person's shared screen off the room's display if it is on it: 204. */
+    @PostMapping("/{id:\\d+}/participants/{identity:[A-Za-z0-9_-]{1,64}}/hide")
+    public ResponseEntity<Void> hide(@PathVariable long id, @PathVariable String identity,
+            Authentication authentication, HttpServletRequest request) {
+        moderation.hide(signedIn(authentication, request), id, identity);
+        return ResponseEntity.noContent().build();
+    }
+
     /** POST /api/calls/{id}/end - a moderator ends the call for everyone: 204, or 503 MEDIA_UNAVAILABLE. */
     @PostMapping("/{id:\\d+}/end")
     public ResponseEntity<Void> end(@PathVariable long id, Authentication authentication, HttpServletRequest request) {
@@ -148,6 +170,17 @@ public class CallApiRestController {
     public CallTokenService.JoinToken token(@PathVariable long id, Authentication authentication,
             HttpServletRequest request) {
         return tokens.tokenFor(signedIn(authentication, request), id);
+    }
+
+    /**
+     * POST /api/calls/{id}/display - a watch-only pass for a room display, a classroom TV signed in
+     * as a moderator: 200 {url, group, token, expiresIn, canModerate: false}, 403 NOT_A_MODERATOR /
+     * NOT_A_MEMBER, or 503 MEDIA_UNAVAILABLE. The display is never a person in the call.
+     */
+    @PostMapping("/{id:\\d+}/display")
+    public CallTokenService.JoinToken display(@PathVariable long id, Authentication authentication,
+            HttpServletRequest request) {
+        return tokens.displayFor(signedIn(authentication, request), id);
     }
 
     private Person signedIn(Authentication authentication, HttpServletRequest request) {

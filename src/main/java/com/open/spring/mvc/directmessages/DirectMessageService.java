@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import com.open.spring.mvc.calls.CallRecord;
 import com.open.spring.mvc.person.Person;
 import com.open.spring.mvc.push.PushNotificationService;
 import com.open.spring.mvc.reactions.ChatType;
@@ -158,10 +159,46 @@ public class DirectMessageService {
         } else if (text.length() > MAX_BODY_LENGTH) {
             throw new IllegalArgumentException("body is too long");
         }
+        if (CallRecord.isIn(text)) {
+            throw new IllegalArgumentException("A message can't hold a call's record");
+        }
+        DirectMessageEvent event = save(conversation, sender, text, image);
+
+        // Posting in a conversation means the sender has caught up on it.
+        advanceReadMarker(conversation, sender, event.getId());
+        // And that they stopped typing: pages drop the sender's "typing" when the message arrives, so the
+        // throttle forgets them too, and typing the next message shows at once.
+        lastTypingSignal.remove(typingKey(conversation, sender));
+
+        messagingTemplate.convertAndSend(DM_TOPIC_PREFIX + conversation.getId(), event);
+        notifyOthers(conversation, sender, body);
+        return event;
+    }
+
+    /**
+     * A call's start or end, which Spring writes into the conversation for the person who started
+     * the call (CallRecords): saved and sent like a message, but it doesn't mark the conversation
+     * read for them, and only a call's start (notify) goes to the others' phones.
+     */
+    @Transactional
+    public DirectMessageEvent postRecord(Long conversationId, Person author, String record, boolean notify) {
+        DirectMessageConversation conversation = conversationRepository.findById(conversationId)
+                .orElseThrow(() -> new NoSuchElementException("Conversation not found"));
+        validateMessageBody(record);
+        DirectMessageEvent event = save(conversation, author, record.trim(), null);
+        messagingTemplate.convertAndSend(DM_TOPIC_PREFIX + conversation.getId(), event);
+        if (notify) {
+            notifyOthers(conversation, author, record);
+        }
+        return event;
+    }
+
+    // Saves the message, and returns the frame that tells the conversation's topic about it.
+    private DirectMessageEvent save(DirectMessageConversation conversation, Person sender, String text, String image) {
         DirectMessage message = messageRepository.save(
                 new DirectMessage(conversation, sender, text, image));
 
-        DirectMessageEvent event = DirectMessageEvent.builder()
+        return DirectMessageEvent.builder()
                 .id(message.getId())
                 .conversationId(conversation.getId())
                 .type("message")
@@ -172,19 +209,13 @@ public class DirectMessageService {
                 .image(image)
                 .sentAt(message.getSentAt().toString())
                 .build();
+    }
 
-        // Posting in a conversation means the sender has caught up on it.
-        advanceReadMarker(conversation, sender, message.getId());
-        // And that they stopped typing: pages drop the sender's "typing" when the message arrives, so the
-        // throttle forgets them too, and typing the next message shows at once.
-        lastTypingSignal.remove(typingKey(conversation, sender));
-
-        messagingTemplate.convertAndSend(DM_TOPIC_PREFIX + conversation.getId(), event);
-
-        // Everyone else in the conversation gets a phone notification once this commits.
-        // The socket topic only reaches tabs that are open; push reaches a locked phone.
-        // Tapping it opens the conversation; one tag per conversation so a burst of
-        // messages collapses into the newest instead of stacking up.
+    // Everyone else in the conversation gets a phone notification once this commits.
+    // The socket topic only reaches tabs that are open; push reaches a locked phone.
+    // Tapping it opens the conversation; one tag per conversation so a burst of
+    // messages collapses into the newest instead of stacking up.
+    private void notifyOthers(DirectMessageConversation conversation, Person sender, String body) {
         String url = "/dm?dm=" + conversation.getId();
         String tag = "dm-" + conversation.getId();
         for (Person participant : conversation.getParticipants()) {
@@ -192,13 +223,14 @@ public class DirectMessageService {
                 pushNotificationService.notifyPerson(participant, sender.getName(), body, url, tag);
             }
         }
-        return event;
     }
 
     /**
-     * Only the original sender may edit, and only while the message hasn't been deleted.
+     * Only the original sender may edit, and only while the message hasn't been deleted. A call's
+     * record (CallRecord) can't be edited, and an edit can't add one.
      * Throws {@link NoSuchElementException} if {@code messageId} isn't in this conversation,
-     * {@link SecurityException} if {@code requester} didn't send it.
+     * {@link SecurityException} if {@code requester} didn't send it or it is a call's record,
+     * {@link IllegalArgumentException} if the new body holds a call's record.
      *
      * {@code noRollbackFor}: these are expected, caller-handled outcomes (404/403/409), not
      * failures -- without it, the exception crossing this method's transactional boundary
@@ -206,13 +238,20 @@ public class DirectMessageService {
      * own @Transactional then fails to commit with UnexpectedRollbackException even though it
      * catches the exception and returns a normal response.
      */
-    @Transactional(noRollbackFor = {NoSuchElementException.class, SecurityException.class, IllegalStateException.class})
+    @Transactional(noRollbackFor = {NoSuchElementException.class, SecurityException.class, IllegalStateException.class,
+            IllegalArgumentException.class})
     public DirectMessage editMessage(
             DirectMessageConversation conversation, Person requester, Long messageId, String newBody) {
+        if (CallRecord.isIn(newBody)) {
+            throw new IllegalArgumentException("A message can't hold a call's record");
+        }
         DirectMessage message = messageRepository.findByIdAndConversation(messageId, conversation)
                 .orElseThrow(() -> new NoSuchElementException("Message not found"));
         if (!message.getSender().getId().equals(requester.getId())) {
             throw new SecurityException("Not the message sender");
+        }
+        if (CallRecord.isRecord(message.getBody())) {
+            throw new SecurityException("A call's record can't be changed");
         }
         if (message.isDeleted()) {
             throw new IllegalStateException("Message was deleted");
@@ -240,7 +279,8 @@ public class DirectMessageService {
      * Soft-delete: the row stays (so the conversation's order and read-state markers aren't
      * disturbed) but its body is cleared and {@code deleted} is set, so history shows a
      * tombstone instead of just dropping the message. Same ownership rule as {@link #editMessage},
-     * and the same {@code noRollbackFor} reasoning -- see the comment there.
+     * a call's record can't be deleted either, and the same {@code noRollbackFor} reasoning -- see
+     * the comment there.
      */
     @Transactional(noRollbackFor = {NoSuchElementException.class, SecurityException.class})
     public void deleteMessage(DirectMessageConversation conversation, Person requester, Long messageId) {
@@ -248,6 +288,9 @@ public class DirectMessageService {
                 .orElseThrow(() -> new NoSuchElementException("Message not found"));
         if (!message.getSender().getId().equals(requester.getId())) {
             throw new SecurityException("Not the message sender");
+        }
+        if (CallRecord.isRecord(message.getBody())) {
+            throw new SecurityException("A call's record can't be deleted");
         }
         if (message.isDeleted()) {
             return;

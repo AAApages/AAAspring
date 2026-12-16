@@ -10,8 +10,10 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
@@ -372,5 +374,79 @@ class CallConnectionServiceTest {
         store.connections.watchLiveRooms();
 
         verify(store.galene, never()).watch(anyString());
+    }
+
+    /** A display's pass, as POST /api/calls/{id}/display gives a teacher for a classroom TV. */
+    private String displayPass(String uid) {
+        String identity = CallIdentity.ofDisplay(uid, CallTestStore.GALENE_KEY);
+        store.presence.rememberDisplay(identity);
+        return identity;
+    }
+
+    @Test
+    void aDisplayWatchingIsNotAPersonInTheCall() {
+        String display = displayPass("mort");
+
+        store.connections.joined(roomName, "c-tv", display);
+        store.scheduler.runDue();
+
+        verify(store.galene, never()).kickConnection(anyString(), anyString(), anyString());
+        assertTrue(store.presence.present(roomName).isEmpty());
+        assertTrue(store.attendanceRows().isEmpty());
+        assertEquals(CallState.IDLE, room.getState());
+        verify(store.galene, never()).publish(anyString(), any());
+        verifyNoInteractions(store.messaging);
+    }
+
+    @Test
+    void aDisplaySignedInAsATeacherIsNeverTheSupervisor() {
+        CallParticipant ada = passFor("ada", "ROLE_STUDENT");
+        joined("c-a", ada);
+        store.connections.joined(roomName, "c-tv", displayPass("mort"));
+        CallParticipant grace = passFor("grace", "ROLE_STUDENT", "ROLE_MENTOR");
+
+        joined("c-g", grace);
+
+        verify(store.galene).kickConnection(roomName, "c-g", "WAITING_FOR_SUPERVISOR");
+        assertFalse(present(grace));
+    }
+
+    @Test
+    void aCallEndsWhenItsPeopleLeaveEvenWithADisplayWatching() {
+        CallParticipant ada = passFor("ada", "ROLE_STUDENT");
+        joined("c-a", ada);
+        store.connections.joined(roomName, "c-tv", displayPass("mort"));
+
+        left("c-a", ada);
+        store.scheduler.advance(CallConnectionService.FINISH_AFTER);
+
+        assertEquals(CallState.IDLE, room.getState());
+    }
+
+    @Test
+    void aDisplayLeavingChangesNothing() {
+        CallParticipant ada = passFor("ada", "ROLE_STUDENT");
+        joined("c-a", ada);
+        String display = displayPass("mort");
+        store.connections.joined(roomName, "c-tv", display);
+        clearInvocations(store.galene, store.messaging);
+
+        store.connections.left(roomName, "c-tv", display);
+        store.scheduler.runDue();
+
+        verify(store.galene, never()).publish(anyString(), any());
+        verifyNoInteractions(store.messaging);
+        assertTrue(present(ada));
+        assertEquals(CallState.LIVE, room.getState());
+    }
+
+    @Test
+    void catchingUpWithGaleneLeavesADisplayAlone() {
+        String display = displayPass("mort");
+
+        store.connections.synced(roomName, Map.of("c-tv", display));
+
+        verify(store.galene, never()).kickConnection(anyString(), anyString(), anyString());
+        assertTrue(store.presence.present(roomName).isEmpty());
     }
 }

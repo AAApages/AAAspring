@@ -35,6 +35,8 @@
     "GET /api/ui-builder/published",
     "GET /api/ui-builder/published/{slug}",
     "POST /authenticate",
+    "GET /mvc/person/create",
+    "POST /mvc/person/create",
     "GET /mvc/person/reset",
     "GET /mvc/person/reset/check",
     "POST /mvc/person/reset/check",
@@ -43,22 +45,17 @@
     "POST /mvc/person/reset/start",
     "POST /run/java"
   ],
-  "legacy_open": [
-    {
-      "owner": "misc",
-      "requests": [
-        "GET /mvc/person/create",
-        "POST /mvc/person/create"
-      ]
-    }
-  ],
+  "legacy_open": [],
   "paths": {
     "/admin": { "GET": "signed_in" },
     "/api": { "GET": "member", "POST": "member", "PUT": "member", "PATCH": "member", "DELETE": "member" },
+    "/api/admin-evaluation": { "GET": "staff", "POST": "staff", "PUT": "staff", "DELETE": "staff" },
     "/api/ai-connections": { "GET": "signed_in" },
     "/api/ai-connections/{}": { "PUT": "signed_in", "DELETE": "signed_in" },
     "/api/assignment-submissions/upload": { "POST": "signed_in" },
+    "/api/assignment_gradingsystem": { "GET": "staff", "POST": "staff", "PUT": "staff", "DELETE": "staff" },
     "/api/assignments/auto-create": { "POST": "member_or_sync" },
+    "/api/assignments/{}/similarity": { "GET": "staff", "POST": "staff" },
     "/api/certificates/create": { "POST": "staff" },
     "/api/certificates/update/{}": { "PUT": "staff" },
     "/api/certificates/{}": { "DELETE": "staff" },
@@ -66,6 +63,7 @@
     "/api/content/{}": { "GET": "school", "POST": "school", "PUT": "school", "DELETE": "school" },
     "/api/cs-pathway/setup-report/pairing-code": { "POST": "member" },
     "/api/cs-pathway/setup-report/review/{}": { "POST": "staff" },
+    "/api/email": { "POST": "staff" },
     "/api/events/{}": { "GET": "school", "POST": "school", "PUT": "school", "DELETE": "school" },
     "/api/exports/getAll": { "GET": "admin" },
     "/api/face/faces": { "GET": "staff" },
@@ -75,6 +73,7 @@
     "/api/grades/{}": { "PUT": "staff", "DELETE": "staff" },
     "/api/grades/{}/submit": { "POST": "staff" },
     "/api/imports": { "GET": "admin", "POST": "admin" },
+    "/api/lesson-files": { "GET": "signed_in", "PUT": "signed_in" },
     "/api/pausemenu/score": { "POST": "signed_in" },
     "/api/pausemenu/score/{}": { "DELETE": "admin" },
     "/api/people/bulk": { "GET": "admin", "POST": "admin" },
@@ -82,11 +81,13 @@
     "/api/person/capstones/choice": { "PUT": "mentor" },
     "/api/person/capstones/request": { "POST": "mentor" },
     "/api/person/{}": { "PUT": "admin", "DELETE": "admin" },
+    "/api/progress": { "GET": "staff", "POST": "staff", "PUT": "staff", "DELETE": "staff" },
     "/api/quests/create": { "POST": "staff" },
     "/api/quests/update/{}": { "PUT": "staff" },
     "/api/submissions": { "POST": "signed_in" },
     "/api/synergy": { "POST": "staff" },
     "/api/synergy/grades/requests": { "POST": "school" },
+    "/api/teachergradingteamteach": { "GET": "staff", "POST": "staff" },
     "/api/tinkle/bulk/clear": { "POST": "admin" },
     "/api/user-certificates": { "POST": "staff" },
     "/api/user-certificates/{}": { "DELETE": "staff" },
