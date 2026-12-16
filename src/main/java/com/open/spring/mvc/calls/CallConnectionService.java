@@ -14,7 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * What a change in a call's room means, as Spring's connection to the room (GaleneModerators) hears
+ * What a change in a call's room means, as what carries its video (CallMedia: GaleneModerators or MeshRelay) hears
  * it: presence, attendance and the room's state, the group chat's notice, the room's people
  * (CallDirectory), and then the safety rules (CallSupervisor, on its own thread). A call's start
  * and end are recorded in its chat (CallRecords). Each new
@@ -42,7 +42,7 @@ public class CallConnectionService implements GaleneEvents {
     private final CallAttendanceService attendance;
     private final CallSupervisor supervisor;
     private final CallDirectory directory;
-    private final GaleneModerators moderators;
+    private final CallMedia moderators;
     private final CallEvents events;
     private final CallPolicySettings policy;
     private final CallsProperties properties;
@@ -50,7 +50,7 @@ public class CallConnectionService implements GaleneEvents {
     private final CallRecords records;
 
     public CallConnectionService(CallRoomJpaRepository rooms, CallPresence presence, CallAttendanceService attendance,
-            CallSupervisor supervisor, CallDirectory directory, GaleneModerators moderators, CallEvents events,
+            CallSupervisor supervisor, CallDirectory directory, CallMedia moderators, CallEvents events,
             CallPolicySettings policy, CallsProperties properties, CallScheduler scheduler, CallRecords records) {
         this.rooms = rooms;
         this.presence = presence;
@@ -143,7 +143,7 @@ public class CallConnectionService implements GaleneEvents {
     /** After Spring starts, it connects to every room it thinks is live, to catch up with who is in it. */
     @EventListener(ApplicationReadyEvent.class)
     public void watchLiveRooms() {
-        if (!properties.isEnabled() || !properties.getGalene().isConfigured()) {
+        if (!properties.isEnabled() || !properties.isMediaConfigured()) {
             return;
         }
         try {

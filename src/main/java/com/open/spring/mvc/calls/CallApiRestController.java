@@ -34,10 +34,11 @@ public class CallApiRestController {
     /**
      * A room as the call page sees it, with how many people are connected, whether a moderator
      * paused the person asking, and the chat that keeps the call's record, which the page shows
-     * beside it (null for a course with no class group); its name on Galène and who opened it stay in Spring.
+     * beside it (null for a course with no class group), and what carries the video ("mesh" or
+     * "galene", calls.media); its name on Galène and who opened it stay in Spring.
      */
     public record CallView(Long id, String state, String title, String contextType, String contextKey, String purpose,
-            int participantCount, boolean paused, CallRecords.Chat chat) {
+            int participantCount, boolean paused, CallRecords.Chat chat, String media) {
     }
 
     private final CallsProperties properties;
@@ -67,7 +68,8 @@ public class CallApiRestController {
     private CallView view(CallRoomEntity room, Person person) {
         return new CallView(room.getId(), room.getState().name(), room.getTitle(), room.getContextType().name(),
                 room.getContextKey(), room.getPurpose(), presence.present(room.getRoomName()).size(),
-                tokens.isPaused(person, room), records.chatOf(room.getContextType(), room.getContextKey()).orElse(null));
+                tokens.isPaused(person, room), records.chatOf(room.getContextType(), room.getContextKey()).orElse(null),
+                properties.isMesh() ? CallsProperties.MESH : CallsProperties.GALENE);
     }
 
     /**
@@ -183,7 +185,8 @@ public class CallApiRestController {
         return tokens.displayFor(signedIn(authentication, request), id);
     }
 
-    private Person signedIn(Authentication authentication, HttpServletRequest request) {
+    /** The signed-in person, after the off switch and the page check; CallMeshRestController uses it too. */
+    Person signedIn(Authentication authentication, HttpServletRequest request) {
         if (!properties.isEnabled()) {
             throw new CallException(HttpStatus.NOT_FOUND, "calls_disabled");
         }

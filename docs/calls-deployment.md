@@ -1,6 +1,16 @@
 # Calls Deployment Guide
 
-Video calls need a [Galène](https://galene.org) server next to Spring. Galène (MIT) forwards each
+By default calls need no setup: `calls.media=mesh` has the browsers send video straight to each
+other, with Spring passing their connection messages over the chat socket (`/ws-chat`, which must
+already be reachable for Messages). The only thing worth adding is a TURN server for networks that
+block direct connections between browsers (some school networks): put its `turn:` url in
+`CALLS_ICE_URLS` (comma-separated, after the STUN urls) with `CALLS_TURN_USERNAME` and
+`CALLS_TURN_CREDENTIAL`. Galène's own relay (below) can serve as one. `CALLS_ENABLED=false` turns
+calls off.
+
+The rest of this guide is for `calls.media=galene` (`CALLS_MEDIA=galene`), for calls bigger than
+`calls.mesh.max-people` or a room display. Those video calls need a [Galène](https://galene.org)
+server next to Spring. Galène (MIT) forwards each
 person's video to the others; Spring never carries media. Spring signs a short pass for each person
 and keeps a connection of its own to each call, so Galène needs no accounts and calls nothing back.
 This guide sets one up and turns calls on. How the calls code works is in
@@ -19,7 +29,7 @@ This does steps 1 to 3 below for you, on Spring's server or a server of its own.
    GALENE_URL=https://galene.opencodingsociety.com
    GALENE_KEY=<the key>
    GALENE_TURN=<public IP>:1194
-   calls.enabled=true
+   CALLS_MEDIA=galene
    ```
 
 4. **Start Galène.** It stops with a message if a value is missing or malformed:
@@ -189,5 +199,5 @@ Run it on plain HTTP, on this computer only, without the relay:
 ./galene -insecure -http 127.0.0.1:8443 -turn ""
 ```
 
-Then set `GALENE_URL=http://127.0.0.1:8443`, `GALENE_KEY=<key>` and `calls.enabled=true` in
+Then set `GALENE_URL=http://127.0.0.1:8443`, `GALENE_KEY=<key>` and `CALLS_MEDIA=galene` in
 Spring's `.env`.

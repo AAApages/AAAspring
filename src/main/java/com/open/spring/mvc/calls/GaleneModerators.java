@@ -15,6 +15,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.UnexpectedRollbackException;
@@ -33,9 +34,11 @@ import okhttp3.WebSocketListener;
  * room is made again, RECONNECT_TRIES times; then Spring counts the room as empty. A room Spring
  * watches after a restart is tried the same way until it catches up, since nobody may ask for a pass
  * to bring it up to date. What the connections hear goes to GaleneEvents (CallConnectionService).
+ * Used when calls.media is galene; MeshRelay is the default.
  */
 @Component
-public class GaleneModerators implements GaleneModerator.Listener {
+@ConditionalOnProperty(prefix = "calls", name = "media", havingValue = "galene")
+public class GaleneModerators implements GaleneModerator.Listener, CallMedia {
 
     /** Opens one moderator's WebSocket: OkHttp here, a stand-in in the tests. */
     interface Connector {
@@ -86,11 +89,13 @@ public class GaleneModerators implements GaleneModerator.Listener {
      * until it knows who is in the room. 503 MEDIA_UNAVAILABLE when Galène isn't set up or doesn't
      * answer in time.
      */
+    @Override
     public void ready(String room) {
         await(connect(room, true));
     }
 
     /** Connects to a room Spring thinks is live (after a restart), without waiting. */
+    @Override
     public void watch(String room) {
         if (properties.getGalene().isConfigured()) {
             connect(room, false);
@@ -98,24 +103,28 @@ public class GaleneModerators implements GaleneModerator.Listener {
     }
 
     /** Sends every connection of this person out of the room with Spring's reason. False when Spring isn't in the room. */
+    @Override
     public boolean kick(String room, String identity, String reason) {
         GaleneModerator moderator = moderatorOf(room);
         return moderator != null && moderator.kick(identity, reason);
     }
 
     /** Sends one connection out of the room with Spring's reason. False when Spring isn't in the room. */
+    @Override
     public boolean kickConnection(String room, String connection, String reason) {
         GaleneModerator moderator = moderatorOf(room);
         return moderator != null && moderator.kickConnection(connection, reason);
     }
 
     /** Hands every page in the room Spring's list of its people. False when Spring isn't in the room. */
+    @Override
     public boolean publish(String room, Map<String, Object> people) {
         GaleneModerator moderator = moderatorOf(room);
         return moderator != null && moderator.publish(people);
     }
 
     /** Ends the call: everyone in the room is sent out with ENDED, then Spring leaves it. */
+    @Override
     public void end(String room) {
         await(connect(room, false));
         GaleneModerator moderator;

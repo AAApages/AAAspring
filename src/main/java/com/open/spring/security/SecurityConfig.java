@@ -111,6 +111,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/scraper/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN", "ROLE_TEACHER", "ROLE_STUDENT")
                         // Personal connections and Gist creation require the caller's login.
                         .requestMatchers("/api/gist-connection", "/api/gist-connection/").authenticated()
+                        // Lesson Builder files use the caller's own GitHub connection.
+                        .requestMatchers("/api/lesson-files", "/api/lesson-files/**").authenticated()
                         .requestMatchers("/api/ai-connections", "/api/ai-connections/**").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/grades/create-gist").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/grades/create-gist/").authenticated()
@@ -253,6 +255,8 @@ public class SecurityConfig {
                         // ToolchainSessionService. Starting, polling and requesting checks (POST /sessions,
                         // GET /sessions/*, POST /sessions/*/check) stay under the default /api/** rule.
                         .requestMatchers(HttpMethod.POST, "/api/toolchain/pair").permitAll()
+                        // /terminal is the public text of the agent's terminal.
+                        .requestMatchers(HttpMethod.GET, "/api/toolchain/terminal").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/toolchain/sessions/*/next").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/toolchain/sessions/*/results").permitAll()
                         // ====================================================
@@ -316,6 +320,7 @@ public class SecurityConfig {
         policy.put("/api/assignments/*/similarity", "ROLE_TEACHER|ROLE_ADMIN");
         policy.put("/api/assignments/*/similarity/**", "ROLE_TEACHER|ROLE_ADMIN");
         policy.put("/api/gist-connection", "authenticated");
+        policy.put("/api/lesson-files/**", "authenticated");
         policy.put("/api/ai-connections", "authenticated");
         policy.put("/api/ai-connections/**", "authenticated");
         policy.put("POST /api/submissions/**", "authenticated");
@@ -324,6 +329,7 @@ public class SecurityConfig {
         policy.put("POST /api/cs-pathway/setup-report/review/**", "ROLE_ADMIN|ROLE_TEACHER");
         policy.put("POST /api/cs-pathway/setup-report/*", "permitAll");
         policy.put("POST /api/toolchain/pair", "permitAll");
+        policy.put("GET /api/toolchain/terminal", "permitAll");
         policy.put("GET /api/toolchain/sessions/*/next", "permitAll");
         policy.put("POST /api/toolchain/sessions/*/results", "permitAll");
         policy.put("DELETE /api/pausemenu/**", "ROLE_ADMIN");

@@ -38,18 +38,18 @@ public class CallSupervisor {
 
     private final CallPresence presence;
     private final CallPolicySettings policy;
-    private final GaleneModerators moderators;
+    private final CallMedia moderators;
     private final CallScheduler scheduler;
     private final Clock clock;
     private final Map<String, Watch> watches = new HashMap<>();
 
     @Autowired
-    public CallSupervisor(CallPresence presence, CallPolicySettings policy, GaleneModerators moderators,
+    public CallSupervisor(CallPresence presence, CallPolicySettings policy, CallMedia moderators,
             CallScheduler scheduler) {
         this(presence, policy, moderators, scheduler, Clock.systemUTC());
     }
 
-    CallSupervisor(CallPresence presence, CallPolicySettings policy, GaleneModerators moderators,
+    CallSupervisor(CallPresence presence, CallPolicySettings policy, CallMedia moderators,
             CallScheduler scheduler, Clock clock) {
         this.presence = presence;
         this.policy = policy;
