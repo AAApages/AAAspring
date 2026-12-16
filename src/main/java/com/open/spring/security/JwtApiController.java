@@ -1,6 +1,7 @@
 package com.open.spring.security;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -59,29 +60,34 @@ public class JwtApiController {
 
 	@PostMapping("/authenticate")
 	public ResponseEntity<?> createAuthenticationToken(@RequestBody Person authenticationRequest, HttpServletRequest request) throws Exception {
-		String resolvedUid = resolveUid(authenticationRequest);
-		if (resolvedUid == null) {
-			return new ResponseEntity<>("Authentication failed: INVALID_CREDENTIALS", HttpStatus.UNAUTHORIZED);
+		String typed = typedLogin(authenticationRequest);
+		if (typed == null) {
+			return refused("INVALID_CREDENTIALS", null);
 		}
+		String resolvedUid = resolveUid(authenticationRequest);
+		// An email no account has is counted under the email itself, so it is refused, warned and
+		// locked exactly like a wrong password and does not show which emails have accounts.
+		String limitKey = resolvedUid != null ? resolvedUid : typed;
 		String ip = request.getRemoteAddr();
-		Duration locked = loginFailureLimiter.lockRemaining(resolvedUid, ip);
+		Duration locked = loginFailureLimiter.lockRemaining(limitKey, ip);
 		if (!locked.isZero()) {
-			// Refused before the password is checked, so further guesses learn nothing. The seconds
-			// left also go in the body, since a page on another origin cannot read Retry-After.
-			long seconds = (locked.toMillis() + 999) / 1000;
+			// Refused before the password is checked, so further guesses learn nothing.
 			recordAttempt(resolvedUid, LoginEventEntity.LOCKED, request);
-			return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-					.header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds))
-					.body(Map.of(
-							"message", "Too many failed logins for this account. Try again later or reset your password.",
-							"retryAfterSeconds", seconds));
+			return lockedOut(locked);
 		}
 		try {
+			if (resolvedUid == null) {
+				throw new Exception("INVALID_CREDENTIALS");
+			}
 			authenticate(resolvedUid, authenticationRequest.getPassword());
 		} catch (Exception e) {
-			loginFailureLimiter.recordFailure(resolvedUid, ip);
+			int triesLeft = loginFailureLimiter.recordFailure(limitKey, ip);
 			recordAttempt(resolvedUid, LoginEventEntity.FAILURE, request);
-			return new ResponseEntity<>("Authentication failed: " + e.getMessage(), HttpStatus.UNAUTHORIZED);
+			// The wrong password that locks the account already gets the lock and its countdown.
+			if (triesLeft == 0) {
+				return lockedOut(loginFailureLimiter.lockRemaining(limitKey, ip));
+			}
+			return refused(e.getMessage(), triesLeft);
 		}
 		loginFailureLimiter.recordSuccess(resolvedUid, ip);
 		
@@ -109,8 +115,47 @@ public class JwtApiController {
 		return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE, tokenCookie.toString()).body(resolvedUid + " was authenticated successfully");
 	}
 
+	// 401 with the wrong passwords left before the lock and how long the lock lasts, so the login
+	// page can warn a student before it happens.
+	private ResponseEntity<Map<String, Object>> refused(String reason, Integer triesLeft) {
+		Map<String, Object> body = new LinkedHashMap<>();
+		body.put("message", "Authentication failed: " + reason);
+		if (triesLeft != null) {
+			body.put("triesLeft", triesLeft);
+			body.put("lockMinutes", loginFailureLimiter.window().toMinutes());
+		}
+		return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(body);
+	}
+
+	// 429 with the seconds left on the lock. They also go in the body, since a page on another
+	// origin cannot read Retry-After.
+	private ResponseEntity<Map<String, Object>> lockedOut(Duration locked) {
+		long seconds = Math.max(1, (locked.toMillis() + 999) / 1000);
+		return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+				.header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds))
+				.body(Map.of(
+						"message", "Too many failed logins for this account. Try again later or reset your password.",
+						"retryAfterSeconds", seconds));
+	}
+
+	// What was typed to sign in, uid first, then email; null when both are blank.
+	private static String typedLogin(Person authenticationRequest) {
+		if (authenticationRequest == null) {
+			return null;
+		}
+		String uid = authenticationRequest.getUid();
+		if (uid != null && !uid.isBlank()) {
+			return uid;
+		}
+		String email = authenticationRequest.getEmail();
+		return email != null && !email.isBlank() ? email : null;
+	}
+
 	// Only an account that exists gets an event: a guessed uid has no owner to show it to.
 	private void recordAttempt(String uid, String outcome, HttpServletRequest request) {
+		if (uid == null) {
+			return;
+		}
 		Person person = personJpaRepository.findByUid(uid);
 		if (person != null) {
 			loginActivityService.record(person.getUid(), outcome, request.getHeader(HttpHeaders.USER_AGENT));
