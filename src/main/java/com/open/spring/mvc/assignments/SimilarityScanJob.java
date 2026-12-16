@@ -13,20 +13,20 @@ import java.util.Set;
 import org.hibernate.Hibernate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import com.open.spring.mvc.aiconnections.AiConnectionService;
-import com.open.spring.mvc.aiconnections.AiProvider;
 import com.open.spring.mvc.aiconnections.AiProviderFailure;
 import com.open.spring.mvc.groups.Groups;
 import com.open.spring.mvc.groups.Submitter;
 import com.open.spring.mvc.person.Person;
+import com.open.spring.mvc.person.PersonJpaRepository;
 
 /**
  * Runs one similarity scan: collects each submitter's latest submission, reads and normalizes it,
- * keeps the closest pairs by shingle similarity and asks OCS Intelligence about each with the
- * teacher's key. Called on SimilarityScanRunner's thread. Like AI grading it never logs submission
+ * keeps the closest pairs by shingle similarity and asks the AI about each through the grading
+ * path (SimilarityAiJudge). Called on SimilarityScanRunner's thread. Like AI grading it never logs submission
  * text or the AI's reply, only ids, counts and exception class names.
  */
 @Component
@@ -42,21 +42,21 @@ class SimilarityScanJob {
     private final SimilarityFlagJpaRepository flags;
     private final AssignmentSubmissionJPA submissions;
     private final AssignmentAiGradingService textReader;
-    private final AiConnectionService connections;
+    private final PersonJpaRepository people;
     private final SimilarityAiJudge judge;
     private final double threshold;
     private final int maxAiPairs;
 
     SimilarityScanJob(SimilarityScanJpaRepository scans, SimilarityFlagJpaRepository flags,
             AssignmentSubmissionJPA submissions, AssignmentAiGradingService textReader,
-            AiConnectionService connections, SimilarityAiJudge judge,
+            PersonJpaRepository people, SimilarityAiJudge judge,
             @Value("${similarity.prefilter-threshold:0.3}") double threshold,
             @Value("${similarity.max-ai-pairs:40}") int maxAiPairs) {
         this.scans = scans;
         this.flags = flags;
         this.submissions = submissions;
         this.textReader = textReader;
-        this.connections = connections;
+        this.people = people;
         this.judge = judge;
         this.threshold = threshold;
         this.maxAiPairs = maxAiPairs;
@@ -68,12 +68,16 @@ class SimilarityScanJob {
             return;
         }
         long started = System.nanoTime();
+        // AiGradingRouter tags its log lines with this id; it reads "similarity:<scan>" here.
+        MDC.put("aiSubmissionId", "similarity:" + scanId);
         try {
             compare(scan);
         } catch (RuntimeException e) {
             // The message can carry student text or provider output.
             logger.warn("Similarity scan failed scan={} failureType={}", scanId, e.getClass().getSimpleName());
             finish(scan, SimilarityScanEntity.Status.FAILED, "SCAN_ERROR");
+        } finally {
+            MDC.remove("aiSubmissionId");
         }
         logger.info("Similarity scan finished scan={} status={} compared={} sentToAi={} skipped={} elapsedMs={}",
                 scanId, scan.getStatus(), scan.getSubmissionsCompared(), scan.getPairsSentToAi(),
@@ -81,11 +85,6 @@ class SimilarityScanJob {
     }
 
     private void compare(SimilarityScanEntity scan) {
-        String key = connections.credential(scan.getStartedById(), AiProvider.ocs).orElse(null);
-        if (key == null) {
-            finish(scan, SimilarityScanEntity.Status.FAILED, "AI_KEY_REQUIRED");
-            return;
-        }
         List<AssignmentSubmission> latest = latestPerSubmitter(submissions.findByAssignmentId(scan.getAssignmentId()));
         List<Compared> compared = latest.size() < 2 ? List.of() : readAll(latest);
         scan.setSubmissionsCompared(compared.size());
@@ -98,7 +97,9 @@ class SimilarityScanJob {
                 compared.stream().map(Compared::shingles).toList(), threshold, maxAiPairs);
         scan.setPairsSentToAi(candidates.size());
         scans.save(scan);
-        String failure = askAi(scan, compared, candidates, key);
+        // The teacher's own keys come after the house model; a deleted account leaves the school's.
+        Person teacher = scan.getStartedById() == null ? null : people.findById(scan.getStartedById()).orElse(null);
+        String failure = askAi(scan, compared, candidates, teacher);
         finish(scan, failure == null ? SimilarityScanEntity.Status.DONE : SimilarityScanEntity.Status.FAILED, failure);
     }
 
@@ -150,33 +151,31 @@ class SimilarityScanJob {
         return compared;
     }
 
-    /** Stores a flag for each pair judged similar; returns an error code when the scan must stop. */
+    /**
+     * Stores a flag for each pair judged similar. Returns AI_UNAVAILABLE when the router found no AI
+     * route that answers: it has already tried every one, so the remaining pairs would fail too.
+     */
     private String askAi(SimilarityScanEntity scan, List<Compared> compared,
-            List<SimilarityPrefilter.Candidate> candidates, String key) {
+            List<SimilarityPrefilter.Candidate> candidates, Person teacher) {
         int skipped = 0;
-        int failedRequests = 0;
         for (SimilarityPrefilter.Candidate candidate : candidates) {
             Compared a = compared.get(candidate.a());
             Compared b = compared.get(candidate.b());
             try {
-                Optional<SimilarityAiJudge.Verdict> verdict = judge.judge(key, a.text(), b.text());
+                Optional<SimilarityAiJudge.Verdict> verdict = judge.judge(teacher, a.text(), b.text());
                 if (verdict.isEmpty()) {
                     skipped++;
                 } else if (verdict.get().similar()) {
                     flags.save(flag(scan, a, b, candidate.similarity(), verdict.get()));
                 }
             } catch (AiProviderFailure e) {
-                logger.warn("Similarity scan AI request failed scan={} httpStatus={}", scan.getId(), e.getHttpStatus());
-                if (e.getHttpStatus() == 401 || e.getHttpStatus() == 403) {
-                    scan.setPairsSkipped(skipped + 1);
-                    return "AI_KEY_REJECTED";
-                }
-                skipped++;
-                failedRequests++;
+                logger.warn("Similarity scan found no AI route scan={} httpStatus={}", scan.getId(), e.getHttpStatus());
+                scan.setPairsSkipped(skipped + 1);
+                return "AI_UNAVAILABLE";
             }
         }
         scan.setPairsSkipped(skipped);
-        return !candidates.isEmpty() && failedRequests == candidates.size() ? "AI_UNAVAILABLE" : null;
+        return null;
     }
 
     private static SimilarityFlagEntity flag(SimilarityScanEntity scan, Compared a, Compared b, double similarity,

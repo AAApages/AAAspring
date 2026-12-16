@@ -6,8 +6,6 @@ import java.util.concurrent.RejectedExecutionException;
 
 import org.springframework.stereotype.Service;
 
-import com.open.spring.mvc.aiconnections.AiConnectionService;
-import com.open.spring.mvc.aiconnections.AiProvider;
 import com.open.spring.mvc.person.Person;
 
 /**
@@ -20,7 +18,7 @@ public class SimilarityScanService {
 
     public enum Outcome {
         SCAN_STARTED, SCAN_FOUND, PAIR_FOUND,
-        SCAN_RUNNING, AI_KEY_REQUIRED,
+        SCAN_RUNNING,
         NOT_PERMITTED, ASSIGNMENT_NOT_FOUND, NO_SCAN, FLAG_NOT_FOUND
     }
 
@@ -39,17 +37,15 @@ public class SimilarityScanService {
     private final SimilarityFlagJpaRepository flags;
     private final AssignmentJpaRepository assignments;
     private final AssignmentAuthorizationService authorization;
-    private final AiConnectionService connections;
     private final SimilarityScanRunner runner;
 
     public SimilarityScanService(SimilarityScanJpaRepository scans, SimilarityFlagJpaRepository flags,
             AssignmentJpaRepository assignments, AssignmentAuthorizationService authorization,
-            AiConnectionService connections, SimilarityScanRunner runner) {
+            SimilarityScanRunner runner) {
         this.scans = scans;
         this.flags = flags;
         this.assignments = assignments;
         this.authorization = authorization;
-        this.connections = connections;
         this.runner = runner;
     }
 
@@ -57,9 +53,6 @@ public class SimilarityScanService {
         Outcome refused = refusal(assignmentId, teacher);
         if (refused != null) {
             return ScanResult.refused(refused);
-        }
-        if (connections.credential(teacher.getId(), AiProvider.ocs).isEmpty()) {
-            return ScanResult.refused(Outcome.AI_KEY_REQUIRED);
         }
         if (!runner.claim(assignmentId)) {
             return running(assignmentId);

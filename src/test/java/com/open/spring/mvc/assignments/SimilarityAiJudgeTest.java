@@ -17,23 +17,24 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.open.spring.mvc.aiconnections.AiProvider;
-import com.open.spring.mvc.aiconnections.AiProviderClient;
+import com.open.spring.mvc.aiconnections.AiGradingRouter;
+import com.open.spring.mvc.person.Person;
 
-/** Reading OCS Intelligence's verdict defensively. The provider is mocked: no network. */
+/** Reading the AI's verdict defensively. The grading router is mocked: no network. */
 class SimilarityAiJudgeTest {
 
-    private final AiProviderClient client = mock(AiProviderClient.class);
-    private final SimilarityAiJudge judge = new SimilarityAiJudge(client, new ObjectMapper());
+    private final AiGradingRouter router = mock(AiGradingRouter.class);
+    private final SimilarityAiJudge judge = new SimilarityAiJudge(router, new ObjectMapper());
 
     @Test
-    void readsTheVerdictWithTheTeachersKeyFromOcsIntelligence() {
-        when(client.generate(eq(AiProvider.ocs), eq("teacher-key"), anyString()))
+    void asksThroughTheGradingRouterForTheTeacher() {
+        Person teacher = AssignmentCreatorFixtures.student(3L, "teacher");
+        when(router.generateInBackground(anyString(), eq(teacher)))
                 .thenReturn("{\"similar\": true, \"score\": 87, \"reason\": \"Same helper and the same off-by-one.\"}");
         assertEquals(Optional.of(new SimilarityAiJudge.Verdict(true, 87, "Same helper and the same off-by-one.")),
-                judge.judge("teacher-key", "code a", "code b"));
+                judge.judge(teacher, "code a", "code b"));
         ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
-        verify(client).generate(eq(AiProvider.ocs), eq("teacher-key"), prompt.capture());
+        verify(router).generateInBackground(prompt.capture(), eq(teacher));
         assertTrue(prompt.getValue().contains("code a") && prompt.getValue().contains("code b"));
     }
 

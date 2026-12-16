@@ -50,6 +50,8 @@ public class AiHouseSettingsRepository implements ApplicationRunner {
         OLLAMA("Ollama", "http://localhost:11434/v1", "", ""),
         VLLM("vLLM", "http://localhost:8000/v1", "", ""),
         LLAMA_CPP("llama.cpp server", "http://localhost:8080/v1", "", ""),
+        // The school's hosted models; the model dropdowns fill from its /models list.
+        OCS_INTELLIGENCE("OCS Intelligence", "https://ai.opencodingsociety.com/v1", "", ""),
         CUSTOM("Custom OpenAI-compatible URL", "", "", "");
 
         private final String label;

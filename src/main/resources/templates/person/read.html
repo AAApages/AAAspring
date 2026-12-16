@@ -38,6 +38,7 @@
         <section id="capstoneRequests" class="mb-4" th:if="${capstoneRequests != null}">
             <h5>Mentor project requests</h5>
             <div id="capstoneRequestError" class="alert alert-danger d-none" role="alert"></div>
+            <div id="capstoneRequestNotice" class="alert alert-warning d-none" role="status"></div>
             <p id="capstoneRequestsEmpty" th:classappend="${capstoneRequests.isEmpty()} ? '' : 'd-none'">No mentor project requests are waiting.</p>
             <div class="table-responsive" th:unless="${capstoneRequests.isEmpty()}">
                 <table class="table table-sm">
@@ -177,6 +178,8 @@
             if (!button) return;
             const row = button.closest('tr');
             const errorBox = document.getElementById('capstoneRequestError');
+            const noticeBox = document.getElementById('capstoneRequestNotice');
+            noticeBox.classList.add('d-none');
             const buttons = row.querySelectorAll('button');
             buttons.forEach((control) => { control.disabled = true; });
             errorBox.classList.add('d-none');
@@ -190,6 +193,12 @@
                 if (!response.ok) {
                     const body = await response.json().catch(() => ({}));
                     throw new Error(body.message || `The server could not save that (${response.status}).`);
+                }
+                // an approval answers with a warning when the mentor could not be put in the project's chat
+                const done = await response.json().catch(() => ({}));
+                if (done.warning) {
+                    noticeBox.textContent = done.warning;
+                    noticeBox.classList.remove('d-none');
                 }
                 const rows = row.parentElement;
                 row.remove();

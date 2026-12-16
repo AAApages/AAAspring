@@ -6,10 +6,7 @@ import static com.open.spring.mvc.assignments.AssignmentCreatorFixtures.student;
 import static com.open.spring.mvc.assignments.AssignmentCreatorFixtures.teacher;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -18,27 +15,22 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import com.open.spring.mvc.aiconnections.AiConnectionService;
-import com.open.spring.mvc.aiconnections.AiProvider;
 import com.open.spring.mvc.person.Person;
 
-/** Who may scan, the key requirement and one scan per assignment. */
+/** Who may scan and one scan per assignment. No AI key is needed: the scan uses the grading path. */
 class SimilarityScanServiceTest {
 
     private final SimilarityScanJpaRepository scans = mock(SimilarityScanJpaRepository.class);
     private final SimilarityFlagJpaRepository flags = mock(SimilarityFlagJpaRepository.class);
     private final AssignmentJpaRepository assignments = mock(AssignmentJpaRepository.class);
-    private final AiConnectionService connections = mock(AiConnectionService.class);
     private final SimilarityScanRunner runner = new SimilarityScanRunner(mock(SimilarityScanJob.class), scans);
     private final SimilarityScanService service = new SimilarityScanService(scans, flags, assignments,
-            new AssignmentAuthorizationService(), connections, runner);
+            new AssignmentAuthorizationService(), runner);
     private final Person niko = teacher(3L, "niko");
 
     @BeforeEach
     void setUp() {
         when(assignments.existsById(7L)).thenReturn(true);
-        when(connections.credential(anyLong(), any())).thenReturn(Optional.empty());
-        when(connections.credential(3L, AiProvider.ocs)).thenReturn(Optional.of("teacher-key"));
         when(scans.save(any())).thenAnswer(invocation -> {
             SimilarityScanEntity scan = invocation.getArgument(0);
             if (scan.getId() == null) {
@@ -49,7 +41,7 @@ class SimilarityScanServiceTest {
     }
 
     @Test
-    void aTeacherWithAKeyStartsAScan() {
+    void aTeacherStartsAScan() {
         SimilarityScanService.ScanResult result = service.start(7L, niko);
         assertEquals(SimilarityScanService.Outcome.SCAN_STARTED, result.outcome());
         assertEquals(SimilarityScanEntity.Status.RUNNING, result.scan().getStatus());
@@ -57,11 +49,9 @@ class SimilarityScanServiceTest {
     }
 
     @Test
-    void noOcsKeyMeansAiKeyRequired() {
+    void anAdminWithNoAiKeyOfTheirOwnStartsAScan() {
         Person ada = admin(4L, "ada");
-        when(connections.credential(4L, AiProvider.groq)).thenReturn(Optional.of("groq-key"));
-        assertEquals(SimilarityScanService.Outcome.AI_KEY_REQUIRED, service.start(7L, ada).outcome());
-        verify(scans, never()).save(any());
+        assertEquals(SimilarityScanService.Outcome.SCAN_STARTED, service.start(7L, ada).outcome());
     }
 
     @Test
@@ -89,7 +79,6 @@ class SimilarityScanServiceTest {
         Person hop = student(5L, "hop");
         Assignment owned = assignment(7L, "frq-1", hop);
         owned.setAssignedGraders(new java.util.ArrayList<>(List.of(hop)));
-        when(connections.credential(5L, AiProvider.ocs)).thenReturn(Optional.of("student-key"));
         assertEquals(SimilarityScanService.Outcome.NOT_PERMITTED, service.start(7L, hop).outcome());
         assertEquals(SimilarityScanService.Outcome.NOT_PERMITTED, service.latest(7L, hop).outcome());
         assertEquals(SimilarityScanService.Outcome.NOT_PERMITTED, service.pair(7L, 1L, hop).outcome());
