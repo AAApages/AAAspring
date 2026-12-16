@@ -36,6 +36,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import com.open.spring.security.ActiveSessions;
 import com.open.spring.security.CookieFactory;
 import com.open.spring.security.JwtAuthenticationEntryPoint;
 import com.open.spring.security.JwtRequestFilter;
@@ -47,7 +48,7 @@ import com.open.spring.security.SecurityConfig;
 /** The approve and deny routes behind the real security filter chain. */
 @WebMvcTest(controllers = PersonViewController.class)
 @Import({SecurityConfig.class, MvcSecurityConfig.class, CookieFactory.class, JwtAuthenticationEntryPoint.class,
-        JwtRequestFilter.class, RateLimitFilter.class})
+        JwtRequestFilter.class, RateLimitFilter.class, ActiveSessions.class})
 @TestPropertySource(properties = "person.default-password=not-used")
 class PersonCapstoneApprovalRouteTest {
 
