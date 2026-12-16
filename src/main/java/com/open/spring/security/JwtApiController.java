@@ -22,6 +22,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.open.spring.mvc.loginactivity.LoginActivityService;
+import com.open.spring.mvc.loginactivity.LoginEventEntity;
 import com.open.spring.mvc.person.Person;
 import com.open.spring.mvc.person.PersonDetailsService;
 import com.open.spring.mvc.person.PersonJpaRepository;
@@ -50,6 +52,9 @@ public class JwtApiController {
 	@Autowired
 	private LoginFailureLimiter loginFailureLimiter;
 
+	@Autowired
+	private LoginActivityService loginActivityService;
+
 	// Cookie attributes live in CookieFactory.
 
 	@PostMapping("/authenticate")
@@ -64,6 +69,7 @@ public class JwtApiController {
 			// Refused before the password is checked, so further guesses learn nothing. The seconds
 			// left also go in the body, since a page on another origin cannot read Retry-After.
 			long seconds = (locked.toMillis() + 999) / 1000;
+			recordAttempt(resolvedUid, LoginEventEntity.LOCKED, request);
 			return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
 					.header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds))
 					.body(Map.of(
@@ -74,12 +80,14 @@ public class JwtApiController {
 			authenticate(resolvedUid, authenticationRequest.getPassword());
 		} catch (Exception e) {
 			loginFailureLimiter.recordFailure(resolvedUid, ip);
+			recordAttempt(resolvedUid, LoginEventEntity.FAILURE, request);
 			return new ResponseEntity<>("Authentication failed: " + e.getMessage(), HttpStatus.UNAUTHORIZED);
 		}
 		loginFailureLimiter.recordSuccess(resolvedUid, ip);
 		
 		final UserDetails userDetails = personDetailsService
 				.loadUserByUsername(resolvedUid);
+		loginActivityService.record(userDetails.getUsername(), LoginEventEntity.SUCCESS, request.getHeader(HttpHeaders.USER_AGENT));
 
 		// Get the roles of the user
 		List<String> roles = userDetails.getAuthorities().stream()
@@ -99,6 +107,14 @@ public class JwtApiController {
 		ResponseCookie tokenCookie = cookieFactory.jwtCookie(token);
 
 		return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE, tokenCookie.toString()).body(resolvedUid + " was authenticated successfully");
+	}
+
+	// Only an account that exists gets an event: a guessed uid has no owner to show it to.
+	private void recordAttempt(String uid, String outcome, HttpServletRequest request) {
+		Person person = personJpaRepository.findByUid(uid);
+		if (person != null) {
+			loginActivityService.record(person.getUid(), outcome, request.getHeader(HttpHeaders.USER_AGENT));
+		}
 	}
 
 	private String resolveUid(Person authenticationRequest) {
