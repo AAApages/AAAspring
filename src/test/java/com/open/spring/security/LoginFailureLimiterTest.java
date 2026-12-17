@@ -117,4 +117,19 @@ class LoginFailureLimiterTest {
     void notLockedHasNothingRemaining() {
         assertEquals(Duration.ZERO, limiter().lockRemaining("toby", IP));
     }
+
+    @Test
+    void eachFailureSaysHowManyAreLeft() {
+        LoginFailureLimiter limiter = limiter();
+        assertEquals(2, limiter.recordFailure("toby", IP));
+        assertEquals(1, limiter.recordFailure("toby", IP));
+        assertEquals(0, limiter.recordFailure("toby", IP), "the last one locks, so none are left");
+        assertEquals(0, limiter.recordFailure("toby", IP), "still none while locked");
+    }
+
+    @Test
+    void theDefaultLockIsFiveMinutes() {
+        LoginFailureLimiter limiter = new LoginFailureLimiter(10, 5);
+        assertEquals(Duration.ofMinutes(5), limiter.window());
+    }
 }
