@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -12,6 +13,8 @@ import com.open.spring.mvc.person.Person;
 
 public interface DirectMessageJpaRepository extends JpaRepository<DirectMessage, Long> {
 
+    /** Loads each message's sender in the same query so building the history avoids N+1 lookups. */
+    @EntityGraph(attributePaths = "sender")
     List<DirectMessage> findByConversationOrderBySentAtAsc(DirectMessageConversation conversation);
 
     Optional<DirectMessage> findTopByConversationOrderByIdDesc(DirectMessageConversation conversation);
@@ -31,6 +34,7 @@ public interface DirectMessageJpaRepository extends JpaRepository<DirectMessage,
               AND LOWER(m.body) LIKE :pattern ESCAPE '!'
             ORDER BY m.id DESC
             """)
+    @EntityGraph(attributePaths = {"conversation", "sender"})
     List<DirectMessage> findSearchCandidates(
             @Param("person") Person person, @Param("pattern") String pattern, Pageable pageable);
 
@@ -41,6 +45,7 @@ public interface DirectMessageJpaRepository extends JpaRepository<DirectMessage,
               AND LOWER(m.body) LIKE :pattern ESCAPE '!'
             ORDER BY m.id DESC
             """)
+    @EntityGraph(attributePaths = {"conversation", "sender"})
     List<DirectMessage> findSearchCandidatesInConversation(
             @Param("person") Person person, @Param("conversationId") Long conversationId,
             @Param("pattern") String pattern, Pageable pageable);
@@ -53,9 +58,9 @@ public interface DirectMessageJpaRepository extends JpaRepository<DirectMessage,
     @Query("""
             SELECT new com.open.spring.mvc.directmessages.UnreadMessageCount(c.id, s.uid, s.name, COUNT(m))
             FROM DirectMessage m JOIN m.conversation c JOIN m.sender s JOIN c.participants p
+            LEFT JOIN DirectMessageReadState r ON r.conversation = c AND r.person = :person
             WHERE p = :person AND s <> :person AND m.deleted = false
-              AND m.id > COALESCE((SELECT r.lastReadMessageId FROM DirectMessageReadState r
-                                   WHERE r.conversation = c AND r.person = :person), 0L)
+              AND m.id > COALESCE(r.lastReadMessageId, 0L)
             GROUP BY c.id, s.uid, s.name
             ORDER BY MAX(m.id) DESC
             """)
