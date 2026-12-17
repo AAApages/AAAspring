@@ -69,6 +69,18 @@ class DirectMessageServiceTest {
                             .anyMatch(p -> p.getId().equals(target.getId())))
                         .toList();
                 }
+                case "findOneToOne" -> {
+                    Person requester = (Person) arguments[0];
+                    Person other = (Person) arguments[1];
+                    yield saved.stream()
+                        .filter(conversation -> conversation.getParticipants().size() == 2)
+                        .filter(conversation -> conversation.getParticipants().stream()
+                            .anyMatch(p -> p.getId().equals(requester.getId())))
+                        .filter(conversation -> conversation.getParticipants().stream()
+                            .anyMatch(p -> p.getId().equals(other.getId())))
+                        .limit(1)
+                        .toList();
+                }
                 case "save" -> {
                     DirectMessageConversation conversation = (DirectMessageConversation) arguments[0];
                     if (conversation.getId() == null) {
@@ -275,6 +287,19 @@ class DirectMessageServiceTest {
     }
 
     @Test
+    void editingWithAnEmptyOrTooLongBodyIsRejected() {
+        DirectMessageConversation conversation = service.getOrCreateConversation(alice, List.of(bob));
+        DirectMessageEvent posted = service.postMessage(conversation, alice, "hello");
+
+        assertThrows(IllegalArgumentException.class,
+            () -> service.editMessage(conversation, alice, posted.getId(), "   "));
+        assertThrows(IllegalArgumentException.class,
+            () -> service.editMessage(conversation, alice, posted.getId(),
+                "x".repeat(DirectMessageService.MAX_BODY_LENGTH + 1)));
+        assertEquals("hello", savedMessages.get(0).getBody());
+    }
+
+    @Test
     void deletingOwnMessageClearsTheBodyAndMarksItDeleted() {
         DirectMessageConversation conversation = service.getOrCreateConversation(alice, List.of(bob));
         DirectMessageEvent posted = service.postMessage(conversation, alice, "hello");
@@ -432,8 +457,7 @@ class DirectMessageServiceTest {
 
         service.typing(conversation, alice);
 
-        Map<?, ?> signals = (Map<?, ?>) ReflectionTestUtils.getField(service, "lastTypingSignal");
-        assertEquals(1, signals.size());
+        assertEquals(1, service.typingSignalCount());
     }
 
     @Test
