@@ -74,6 +74,7 @@
     "/api/grades/{}": { "PUT": "staff", "DELETE": "staff" },
     "/api/grades/{}/submit": { "POST": "staff" },
     "/api/imports": { "GET": "admin", "POST": "admin" },
+    "/api/login-locks": { "GET": "staff", "DELETE": "staff" },
     "/api/lesson-files": { "GET": "signed_in", "PUT": "signed_in" },
     "/api/pausemenu/score": { "POST": "signed_in" },
     "/api/pausemenu/score/{}": { "DELETE": "admin" },
